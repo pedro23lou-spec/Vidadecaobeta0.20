@@ -308,6 +308,10 @@ import {
   getArtworkSellPrice,
 } from './services/proceduralArt';
 import {
+  analyzeSketchBase64,
+  type SketchAnalysis,
+} from './services/sketchAnalyzer';
+import {
   ACHIEVEMENT_CATALOG,
   BOOK_CATALOG,
   BOOK_CHAPTER_COOLDOWN_MS,
@@ -449,6 +453,7 @@ import {
   getApproachPoint,
   getPetSocialReadinessContext,
   getPondApproachPoint,
+  getTvWatchApproachPoint,
   pushPetMemory,
   sendPetToBath,
   sendPetToBed,
@@ -496,6 +501,7 @@ const STORAGE_KEYS = {
   BASKETBALL_COOLDOWN_END: 'basketballCooldownEndTime',
   ARCADE_COOLDOWN_END: 'arcadeCooldownEndTime',
   GUITAR_COOLDOWN_END: 'guitarCooldownEndTime',
+  TV_COOLDOWN_END: 'tvCooldownEndTime',
   ESPRESSO_COOLDOWN_END: 'espressoCooldownEndTime',
   DIARY_LOCKPICK_COOLDOWN_END: 'diaryLockpickCooldownEndTime',
   FREE_WILL_STREAK: 'cantinho_freewill_streak_v1',
@@ -532,10 +538,11 @@ const STORAGE_KEYS = {
 };
 
 const SOCIAL_COOLDOWN_MS = 5 * 60 * 1000;
-const SOCCER_COOLDOWN_MS = 30 * 60 * 1000;
-const LAKE_COOLDOWN_MS = 10 * 60 * 1000;
-const MINIGAME_COOLDOWN_MS = 30 * 60 * 1000;
-const MUSIC_COOLDOWN_MS = 15 * 60 * 1000;
+const SOCCER_COOLDOWN_MS = 6 * 60 * 1000;
+const LAKE_COOLDOWN_MS = 6 * 60 * 1000;
+const MINIGAME_COOLDOWN_MS = 6 * 60 * 1000;
+const MUSIC_COOLDOWN_MS = 5 * 60 * 1000;
+const TV_COOLDOWN_MS = 5 * 60 * 1000;
 const ESPRESSO_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 const SINK_COMPLAINT_COOLDOWN_MS = 10 * 60 * 1000;
 const PRAISE_GRUMPY_COOLDOWN_MS = 2 * 60 * 1000;
@@ -2120,6 +2127,7 @@ export default function App() {
   const pendingStarterSeedRef = useRef<'carrot' | 'tomato' | null>(null);
   const pendingOwnedSeedRef = useRef<SeedType | null>(null);
   const collabSketchBase64Ref = useRef<string>('');
+  const collabSketchAnalysisRef = useRef<SketchAnalysis | null>(null);
   const insistenceTrackerRef = useRef<{ activity: string; count: number; lastAt: number }>({
     activity: '',
     count: 0,
@@ -2381,6 +2389,11 @@ export default function App() {
   const guitarCooldownEndRef = useRef<number>(
     loadStoredTimestamp(STORAGE_KEYS.GUITAR_COOLDOWN_END)
   );
+  const [tvCooldownEndTime, setTvCooldownEndTime] = useState<number>(() =>
+    loadStoredTimestamp(STORAGE_KEYS.TV_COOLDOWN_END)
+  );
+  const tvCooldownEndRef = useRef<number>(tvCooldownEndTime);
+  tvCooldownEndRef.current = tvCooldownEndTime;
   const [espressoCooldownEndTime, setEspressoCooldownEndTime] = useState<number>(() =>
     loadStoredTimestamp(STORAGE_KEYS.ESPRESSO_COOLDOWN_END)
   );
@@ -2995,6 +3008,9 @@ export default function App() {
   const pendingFishingFishRef = useRef<FishSpecies | null>(null);
   const pendingSinkIdRef = useRef<string | null>(null);
   const completeLakeSwimRewardsRef = useRef<() => void>(() => {});
+  const finishWatchingTvRef = useRef<
+    (furnitureId: string | null, channel: TvChannelId, pet: PetState) => void
+  >(() => {});
   const cleaningMessIdRef = useRef<string | null>(null);
   cleaningMessIdRef.current = cleaningMessId;
   const [cleaningFurnitureId, setCleaningFurnitureId] = useState<string | null>(null);
@@ -5430,6 +5446,7 @@ export default function App() {
           ? composeCollaborativeSvg(sketchB64, data.svg, pet.name)
           : data.svg;
       collabSketchBase64Ref.current = '';
+      collabSketchAnalysisRef.current = null;
       const newEntry: ArtworkEntry = {
         id: `collab-art-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         title: data.title,
@@ -5539,9 +5556,14 @@ export default function App() {
       const attemptId = ++collabAttemptIdRef.current;
       collabCompletedRef.current = false;
       collabSketchBase64Ref.current = imageBase64;
+      collabSketchAnalysisRef.current = null;
       setCollabSubmitting(true);
       setCollabError(null);
       pet.secondsWithoutAttention = 0;
+
+      const sketchAnalysis = await analyzeSketchBase64(imageBase64);
+      if (attemptId !== collabAttemptIdRef.current || collabCompletedRef.current) return;
+      collabSketchAnalysisRef.current = sketchAnalysis;
 
       const mood = describePetMood(pet);
       const runFallback = () => {
@@ -5554,6 +5576,7 @@ export default function App() {
           appearance: pet.appearance,
           previousTitles: artworksRef.current.slice(0, 6).map((a) => a.title),
           isCollaborative: true,
+          sketchAnalysis: collabSketchAnalysisRef.current,
         });
         finalizeCollabArtwork(fallback, true);
       };
@@ -5577,6 +5600,8 @@ export default function App() {
           hunger: pet.hunger,
           mood,
           timeOfDay: timeOfDayRef.current,
+          sketchSummary: sketchAnalysis?.summary,
+          sketchElements: sketchAnalysis?.detectedElements,
         });
 
         const res = await Promise.race([apiPromise, timeoutPromise]);
@@ -5614,6 +5639,7 @@ export default function App() {
       appearance: pet.appearance,
       previousTitles: artworksRef.current.slice(0, 6).map((a) => a.title),
       isCollaborative: true,
+      sketchAnalysis: collabSketchAnalysisRef.current,
     });
     finalizeCollabArtwork(fallback, true);
   }, [finalizeCollabArtwork]);
@@ -7156,6 +7182,9 @@ export default function App() {
           },
           onFinishLakeSwim: () => {
             completeLakeSwimRewardsRef.current();
+          },
+          onFinishWatchingTv: (furnitureId, channel, simPet) => {
+            finishWatchingTvRef.current(furnitureId, channel, simPet);
           },
         },
         petRadialMenuRef.current.open,
@@ -9129,41 +9158,48 @@ export default function App() {
         addFloatingNotice(target.x, target.y - 28, '⚡ Luz cortada! Pague a conta.', '#DC2626');
         return;
       }
+      const nowMs = Date.now();
+      const remainingMs = tvCooldownEndRef.current > nowMs ? tvCooldownEndRef.current - nowMs : 0;
+      if (remainingMs > 0) {
+        const timerText = formatCountdownClock(remainingMs);
+        const msg = `📺 TV em descanso! Volte em ${timerText}`;
+        const pet = petRef.current;
+        pet.bubbleText = `📺 TV em descanso! Assistimos de novo em ${timerText}.`;
+        pet.bubbleKind = 'thought';
+        pet.bubbleTimer = 3.2;
+        lastSpokenBubbleRef.current = pet.bubbleText;
+        addFloatingNotice(target.x, target.y - 28, msg, '#6C6054');
+        setSoccerCooldownBanner(msg);
+        if (soccerBannerTimerRef.current !== null) {
+          window.clearTimeout(soccerBannerTimerRef.current);
+        }
+        soccerBannerTimerRef.current = window.setTimeout(() => {
+          setSoccerCooldownBanner(null);
+          soccerBannerTimerRef.current = null;
+        }, 3600);
+        return;
+      }
       setTvChannelModalId(target.id);
     },
     [addFloatingNotice, handleOpenRepairChoice]
   );
 
-  const executeWatchTvChannelOnArrival = useCallback(
-    (tvId: string, channel: TvChannelId) => {
-      const target = furnitureRef.current.find((f) => f.id === tvId && isTvFurniture(f.type));
-      if (!target) return;
-      if (target.isBroken) {
-        openRepairModalImmediateRef.current(target.id, 'choice');
-        return;
-      }
-      if (houseBillStateRef.current.powerWaterCut && isBlockedByUtilityCut(target.type)) {
-        addFloatingNotice(target.x, target.y - 28, '⚡ Luz cortada! Pague a conta.', '#DC2626');
-        return;
-      }
-      const pet = petRef.current;
-      if (pet.state === 'WORKING') {
-        addFloatingNotice(pet.x, pet.y - 28, 'Pet trabalhando agora!', '#D97706');
-        return;
-      }
-
-      lastDirectPetContactAtRef.current = Date.now();
-      pet.secondsWithoutAttention = 0;
-      const tierBonus = getApplianceTierBonus(target.type).funBonus;
-      activeTvChannelRef.current = channel;
+  const finishWatchingTvOnTimer = useCallback(
+    (tvId: string | null, channel: TvChannelId, pet: PetState) => {
       if (tvChannelTimerRef.current !== null) {
         window.clearTimeout(tvChannelTimerRef.current);
-      }
-      tvChannelTimerRef.current = window.setTimeout(() => {
-        activeTvChannelRef.current = null;
         tvChannelTimerRef.current = null;
-      }, 9000);
+      }
+      activeTvChannelRef.current = null;
+      const target =
+        (tvId ? furnitureRef.current.find((f) => f.id === tvId && isTvFurniture(f.type)) : null) ??
+        furnitureRef.current.find((f) => isTvFurniture(f.type)) ??
+        null;
+      const tierBonus = target ? getApplianceTierBonus(target.type).funBonus : 0;
+      const noticeX = target?.x ?? pet.x;
+      const noticeY = (target?.y ?? pet.y) - 28;
 
+      pet.secondsWithoutAttention = 0;
       if (pet.grumpyTimer > 0) pet.grumpyTimer = Math.max(0, pet.grumpyTimer - 6);
       pet.happyEyesTimer = Math.max(pet.happyEyesTimer, 2.2);
       pet.boredom = Math.max(0, pet.boredom - 18);
@@ -9175,8 +9211,8 @@ export default function App() {
         incrementPersonalityCounter(pet, 'sportsAndGames', 1);
         pet.bubbleText = '⚽ GOOOL! Que jogão emocionante na TV!';
         addFloatingNotice(
-          target.x,
-          target.y - 28,
+          noticeX,
+          noticeY,
           `⚽ +${funGain} Diversão · +3 Competitivo`,
           '#059669'
         );
@@ -9186,11 +9222,11 @@ export default function App() {
         pet.mentalEnergy = Math.min(100, pet.mentalEnergy + funGain);
         applyTraitGain(pet, 'curioso', 3);
         incrementPersonalityCounter(pet, 'newsAndResearch', 1);
-        awardSkillXp('criatividade', 12, target);
+        awardSkillXp('criatividade', 12, target ?? pet);
         pet.bubbleText = '📰 Que reportagem interessante no Jornal!';
         addFloatingNotice(
-          target.x,
-          target.y - 28,
+          noticeX,
+          noticeY,
           `📰 +${funGain} Diversão · +12 XP Lógica · +3 Curioso`,
           '#0284C7'
         );
@@ -9204,8 +9240,8 @@ export default function App() {
         incrementPersonalityCounter(pet, 'creativeAndDiary', 1);
         pet.bubbleText = '🎬 Esse filme da sessão da tarde é pura arte!';
         addFloatingNotice(
-          target.x,
-          target.y - 28,
+          noticeX,
+          noticeY,
           `🎬 +${funGain} Diversão · +${inspGain} Inspiração · +3 Criativo`,
           '#7C3AED'
         );
@@ -9215,11 +9251,13 @@ export default function App() {
       pet.bubbleKind = 'speech';
       pet.bubbleTimer = 4.4;
       lastSpokenBubbleRef.current = pet.bubbleText;
-      soundFx.playTvZap();
-      recordFurnitureUsage(tvId);
+      if (target) {
+        recordFurnitureUsage(target.id);
+      }
       completeWish('watch_tv_channel');
       setHudStats((prev) => ({
         ...prev,
+        state: pet.state,
         mentalEnergy: pet.mentalEnergy,
         inspiration: pet.inspiration,
         traits: { ...pet.traits },
@@ -9236,6 +9274,61 @@ export default function App() {
       recordFurnitureUsage,
     ]
   );
+  finishWatchingTvRef.current = finishWatchingTvOnTimer;
+
+  const executeWatchTvChannelOnArrival = useCallback(
+    (tvId: string, channel: TvChannelId): boolean => {
+      const target = furnitureRef.current.find((f) => f.id === tvId && isTvFurniture(f.type));
+      if (!target) return false;
+      if (target.isBroken) {
+        openRepairModalImmediateRef.current(target.id, 'choice');
+        return false;
+      }
+      if (houseBillStateRef.current.powerWaterCut && isBlockedByUtilityCut(target.type)) {
+        addFloatingNotice(target.x, target.y - 28, '⚡ Luz cortada! Pague a conta.', '#DC2626');
+        return false;
+      }
+      const pet = petRef.current;
+      if (pet.state === 'WORKING') {
+        addFloatingNotice(pet.x, pet.y - 28, 'Pet trabalhando agora!', '#D97706');
+        return false;
+      }
+
+      lastDirectPetContactAtRef.current = Date.now();
+      pet.secondsWithoutAttention = 0;
+      activeTvChannelRef.current = channel;
+      if (tvChannelTimerRef.current !== null) {
+        window.clearTimeout(tvChannelTimerRef.current);
+      }
+      tvChannelTimerRef.current = window.setTimeout(() => {
+        activeTvChannelRef.current = null;
+        tvChannelTimerRef.current = null;
+      }, 6500);
+
+      const dx = target.x - pet.x;
+      const dy = target.y - pet.y;
+      const dist = Math.hypot(dx, dy) || 1;
+      pet.lookX = dx / dist;
+      pet.lookY = dy / dist;
+      pet.isLookingAtScreen = false;
+      pet.targetFurnitureId = target.id;
+      pet.pendingTvChannel = channel;
+      pet.state = 'WATCHING_TV';
+      pet.stateTimer = 3.2;
+      pet.bubbleText =
+        channel === 'football'
+          ? '📺 Acompanhando o jogo perto do sofá...'
+          : channel === 'news'
+            ? '📺 Vendo as notícias na TV...'
+            : '📺 Curtindo o filminho na sala...';
+      pet.bubbleKind = 'thought';
+      pet.bubbleTimer = 3.2;
+      soundFx.playTvZap();
+      setHudStats((prev) => ({ ...prev, state: pet.state }));
+      return true;
+    },
+    [addFloatingNotice]
+  );
 
   const handleSelectTvChannel = useCallback(
     (tvId: string, channel: TvChannelId) => {
@@ -9250,6 +9343,23 @@ export default function App() {
         addFloatingNotice(petRef.current.x, petRef.current.y - 28, 'Pet trabalhando agora!', '#D97706');
         return;
       }
+      const nowMs = Date.now();
+      const remainingMs = tvCooldownEndRef.current > nowMs ? tvCooldownEndRef.current - nowMs : 0;
+      if (remainingMs > 0) {
+        const timerText = formatCountdownClock(remainingMs);
+        addFloatingNotice(target.x, target.y - 28, `📺 TV em descanso! Volte em ${timerText}`, '#6C6054');
+        return;
+      }
+      const endAt = nowMs + TV_COOLDOWN_MS;
+      tvCooldownEndRef.current = endAt;
+      setTvCooldownEndTime(endAt);
+      try {
+        localStorage.setItem(STORAGE_KEYS.TV_COOLDOWN_END, String(endAt));
+      } catch {
+        // Ignore storage quota errors
+      }
+      setSoccerCooldownBanner(null);
+
       const channelMeta =
         channel === 'football'
           ? { label: 'TV: Futebol', emoji: '⚽' }
@@ -9260,7 +9370,7 @@ export default function App() {
         kind: 'watch_tv_channel',
         label: channelMeta.label,
         emoji: channelMeta.emoji,
-        targetPoint: getApproachPoint(target, houseTierRef.current),
+        targetPoint: getTvWatchApproachPoint(target, furnitureRef.current, houseTierRef.current),
         furnitureId: target.id,
         tvChannel: channel,
       });
@@ -11311,6 +11421,8 @@ export default function App() {
     basketballCooldownEndRef.current = 0;
     arcadeCooldownEndRef.current = 0;
     guitarCooldownEndRef.current = 0;
+    setTvCooldownEndTime(0);
+    tvCooldownEndRef.current = 0;
     setEspressoCooldownEndTime(0);
     setDiaryLockpickCooldownEndTime(0);
     diaryLockpickCooldownEndRef.current = 0;
@@ -11328,6 +11440,7 @@ export default function App() {
         STORAGE_KEYS.BASKETBALL_COOLDOWN_END,
         STORAGE_KEYS.ARCADE_COOLDOWN_END,
         STORAGE_KEYS.GUITAR_COOLDOWN_END,
+        STORAGE_KEYS.TV_COOLDOWN_END,
         STORAGE_KEYS.ESPRESSO_COOLDOWN_END,
         STORAGE_KEYS.DIARY_LOCKPICK_COOLDOWN_END,
         STORAGE_KEYS.SINK_COMPLAINT_COOLDOWN_END,
@@ -14176,7 +14289,7 @@ export default function App() {
         setSoccerCooldownBanner(null);
         const accepted = rollFreeWillAcceptance();
         if (!accepted) {
-          triggerFreeWillRefusal('ball', '⚽ Recusou jogar bola! (Cooldown 30m)');
+          triggerFreeWillRefusal('ball', '⚽ Recusou jogar bola! (Cooldown 6m)');
           return false;
         }
       }
@@ -14247,7 +14360,7 @@ export default function App() {
       }
       setSoccerCooldownBanner(null);
       if (!rollFreeWillAcceptance()) {
-        triggerFreeWillRefusal('ball', '⚽ Recusou jogar bola! (Cooldown 30m)');
+        triggerFreeWillRefusal('ball', '⚽ Recusou jogar bola! (Cooldown 6m)');
         return;
       }
 
@@ -14568,7 +14681,7 @@ export default function App() {
 
         setLakeActionOpen(false);
         if (!rollFreeWillAcceptance()) {
-          triggerFreeWillRefusal('lake', '🏊 Recusou pular no lago! (Cooldown 10m)');
+          triggerFreeWillRefusal('lake', '🏊 Recusou pular no lago! (Cooldown 6m)');
           return false;
         }
       }
@@ -14653,7 +14766,7 @@ export default function App() {
 
     setLakeActionOpen(false);
     if (!rollFreeWillAcceptance()) {
-      triggerFreeWillRefusal('lake', '🏊 Recusou pular no lago! (Cooldown 10m)');
+      triggerFreeWillRefusal('lake', '🏊 Recusou pular no lago! (Cooldown 6m)');
       return;
     }
 
@@ -14803,7 +14916,7 @@ export default function App() {
           storageKey: STORAGE_KEYS.BASKETBALL_COOLDOWN_END,
           label: '🏀 Basquete',
           freeWillKey: 'basketball',
-          refusalBanner: '🏀 Recusou jogar basquete! (Cooldown 30m)',
+          refusalBanner: '🏀 Recusou jogar basquete! (Cooldown 6m)',
           preApproved,
           openModal: () => setBasketballOpen(true),
         },
@@ -14848,7 +14961,7 @@ export default function App() {
       }
       setSoccerCooldownBanner(null);
       if (!rollFreeWillAcceptance()) {
-        triggerFreeWillRefusal('basketball', '🏀 Recusou jogar basquete! (Cooldown 30m)');
+        triggerFreeWillRefusal('basketball', '🏀 Recusou jogar basquete! (Cooldown 6m)');
         return;
       }
 
@@ -14942,7 +15055,7 @@ export default function App() {
           storageKey: STORAGE_KEYS.ARCADE_COOLDOWN_END,
           label: '🕹️ Fliperama',
           freeWillKey: 'arcade',
-          refusalBanner: '🕹️ Recusou jogar fliperama! (Cooldown 30m)',
+          refusalBanner: '🕹️ Recusou jogar fliperama! (Cooldown 6m)',
           preApproved,
           openModal: () => setFlappyOpen(true),
         },
@@ -14996,7 +15109,7 @@ export default function App() {
       }
       setSoccerCooldownBanner(null);
       if (!rollFreeWillAcceptance()) {
-        triggerFreeWillRefusal('arcade', '🕹️ Recusou jogar fliperama! (Cooldown 30m)');
+        triggerFreeWillRefusal('arcade', '🕹️ Recusou jogar fliperama! (Cooldown 6m)');
         return;
       }
 
@@ -15110,7 +15223,7 @@ export default function App() {
           label: `🎶 ${shortName}`,
           freeWillKey: 'guitar',
           cooldownMs: MUSIC_COOLDOWN_MS,
-          refusalBanner: `🎶 Recusou tocar ${shortName}! (Cooldown 15m)`,
+          refusalBanner: `🎶 Recusou tocar ${shortName}! (Cooldown 5m)`,
           preApproved,
           openModal: () =>
             setRhythmSession({
@@ -15160,7 +15273,7 @@ export default function App() {
       }
       setSoccerCooldownBanner(null);
       if (!rollFreeWillAcceptance()) {
-        triggerFreeWillRefusal('guitar', `🎶 Recusou tocar ${shortName}! (Cooldown 15m)`);
+        triggerFreeWillRefusal('guitar', `🎶 Recusou tocar ${shortName}! (Cooldown 5m)`);
         return;
       }
 
@@ -15510,7 +15623,11 @@ export default function App() {
     }
     if (item.furnitureId) {
       const furn = furnitureRef.current.find((f) => f.id === item.furnitureId);
-      return furn ? getApproachPoint(furn, tier) : null;
+      if (!furn) return null;
+      if (item.kind === 'watch_tv_channel') {
+        return getTvWatchApproachPoint(furn, furnitureRef.current, tier);
+      }
+      return getApproachPoint(furn, tier);
     }
     return item.targetPoint;
   }, []);
@@ -15524,6 +15641,7 @@ export default function App() {
       pet.state === 'PLAYING_MUSIC' ||
       pet.state === 'PLAYING_BALL' ||
       pet.state === 'BROWSING' ||
+      pet.state === 'WATCHING_TV' ||
       pet.state === 'INSPIRING' ||
       pet.state === 'PAINTING' ||
       pet.state === 'HARVESTING_GARDEN' ||
@@ -16058,10 +16176,13 @@ export default function App() {
           return;
         }
         case 'watch_tv_channel': {
-          if (item.furnitureId && item.tvChannel) {
-            executeWatchTvChannelOnArrival(item.furnitureId, item.tvChannel);
+          if (
+            !item.furnitureId ||
+            !item.tvChannel ||
+            !executeWatchTvChannelOnArrival(item.furnitureId, item.tvChannel)
+          ) {
+            advanceActionQueue();
           }
-          advanceActionQueue();
           return;
         }
         case 'play_instrument_solo': {
@@ -16407,7 +16528,7 @@ export default function App() {
     pendingSinkIdRef.current = null;
     const item = sinkId ? furnitureRef.current.find((f) => f.id === sinkId) : null;
     clearDirtyDishesImmediately();
-    dishwashingMinigameCooldownEndRef.current = Date.now() + 10 * 60 * 1000;
+    dishwashingMinigameCooldownEndRef.current = Date.now() + 6 * 60 * 1000;
     pet.hygiene = Math.max(0, (pet.hygiene ?? 100) - 6);
     pet.mentalEnergy = Math.min(100, pet.mentalEnergy + 4);
     soundFx.playWater();
@@ -16774,7 +16895,7 @@ export default function App() {
             (repairModal.open && repairModal.furnitureId === current.furnitureId)
           );
         case 'watch_tv_channel':
-          return false;
+          return pet.state === 'WATCHING_TV';
         case 'play_instrument_solo':
           return pet.state === 'PLAYING_MUSIC';
         case 'play_instrument_rhythm':
@@ -16913,6 +17034,9 @@ export default function App() {
       }
       if (hudStats.state === 'BROWSING') {
         return { id: '__autonomous__', label: 'No Computador', emoji: '💻', phase: 'acting', isAutonomous: true };
+      }
+      if (hudStats.state === 'WATCHING_TV') {
+        return { id: '__autonomous__', label: 'Assistindo TV', emoji: '📺', phase: 'acting', isAutonomous: true };
       }
       if (hudStats.state === 'INSPIRING' || hudStats.state === 'PAINTING') {
         return { id: '__autonomous__', label: 'Pintando', emoji: '🎨', phase: 'acting', isAutonomous: true };
@@ -17151,10 +17275,12 @@ export default function App() {
     basketballCooldownEndRef.current = 0;
     arcadeCooldownEndRef.current = 0;
     guitarCooldownEndRef.current = 0;
+    tvCooldownEndRef.current = 0;
     setPetCooldownEndTime(0);
     setPraiseCooldownEndTime(0);
     setSoccerCooldownEndTime(0);
     setLakeCooldownEndTime(0);
+    setTvCooldownEndTime(0);
     setEspressoCooldownEndTime(0);
     setDiaryLockpickCooldownEndTime(0);
     diaryLockpickCooldownEndRef.current = 0;
@@ -17244,6 +17370,7 @@ export default function App() {
       localStorage.removeItem(STORAGE_KEYS.BASKETBALL_COOLDOWN_END);
       localStorage.removeItem(STORAGE_KEYS.ARCADE_COOLDOWN_END);
       localStorage.removeItem(STORAGE_KEYS.GUITAR_COOLDOWN_END);
+      localStorage.removeItem(STORAGE_KEYS.TV_COOLDOWN_END);
       localStorage.removeItem(STORAGE_KEYS.ESPRESSO_COOLDOWN_END);
       localStorage.removeItem(STORAGE_KEYS.FREE_WILL_STREAK);
       localStorage.removeItem('quickGigCooldownEndTime');
@@ -18452,6 +18579,9 @@ export default function App() {
         guitarCooldownEndRef.current = loadStoredTimestamp(
           STORAGE_KEYS.GUITAR_COOLDOWN_END
         );
+        const restoredTvCd = loadStoredTimestamp(STORAGE_KEYS.TV_COOLDOWN_END);
+        tvCooldownEndRef.current = restoredTvCd;
+        setTvCooldownEndTime(restoredTvCd);
         setEspressoCooldownEndTime(
           loadStoredTimestamp(STORAGE_KEYS.ESPRESSO_COOLDOWN_END)
         );
@@ -20735,6 +20865,7 @@ export default function App() {
         onStartPcTechProject={handleStartPcTechProject}
         onUseMiniLab={handleUseMiniLab}
         onWatchTv={handleWatchTv}
+        tvCooldownEndTime={tvCooldownEndTime}
         onOpenPenaltyGame={() =>
           handleOpenPenaltyGame(
             selectedFurniture ? { x: selectedFurniture.x, y: selectedFurniture.y } : undefined,

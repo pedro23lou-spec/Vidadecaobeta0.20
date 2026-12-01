@@ -1057,15 +1057,24 @@ async function runBrowserFallbackEndpoint<T>(
     const timeLabel = ALLOWED_TIME_LABELS[String(payload.timeOfDay ?? 'day')] ?? 'dia ensolarado';
     const isCollab = endpoint === '/api/pet/collab-paint';
     const imageBase64 = typeof payload.imageBase64 === 'string' ? payload.imageBase64.trim() : '';
+    const sketchSummary = safeStr(payload.sketchSummary, 240);
+    const sketchElements = safeStrArray(payload.sketchElements, 6, 80);
 
     const prompt = [
       isCollab
-        ? `Você é ${petName}. O esboço do jogador será mantido no fundo: retorne um SVG 200x200 com FUNDO TRANSPARENTE (sem <rect> opaco cobrindo 200x200) contendo apenas os traços e detalhes extras que você adicionou por cima.`
+        ? `Você é ${petName}. O esboço do jogador está na imagem anexa e será mantido no fundo: retorne um SVG 200x200 com FUNDO TRANSPARENTE (sem <rect> opaco cobrindo 200x200) contendo apenas os traços e detalhes complementares coerentes com o que foi desenhado.`
         : `Você é ${petName}, criando uma pintura original em SVG 200x200.`,
       buildBrowserPersonalityBlock({ petName, gender, initialTemperament, affinity, hunger, hygiene }),
       `Humor: ${mood} | Momento: ${timeLabel}`,
+      isCollab && sketchSummary ? `Leitura espacial do esboço: ${sketchSummary}` : '',
+      isCollab && sketchElements.length > 0 ? `Elementos detectados: ${sketchElements.join(', ')}` : '',
+      isCollab
+        ? `REGRA DE FIDELIDADE: identifique literalmente o que está desenhado na imagem (ex.: sol, mar, ondas, céu, casa, coração, árvores) e dê título, explicação e complementos visuais diretamente ligados a esse mesmo tema, sem inventar assuntos sem relação.`
+        : '',
       `Retorne APENAS JSON com "title", "explanation" (pt-BR) e "svg" (<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">...</svg> sem scripts).`,
-    ].join('\n');
+    ]
+      .filter(Boolean)
+      .join('\n');
 
     const res = await generateInBrowserWithKey(apiKey, prompt, {
       imageBase64: isCollab ? imageBase64 : undefined,
@@ -1418,6 +1427,8 @@ export async function collaborativePaintArtwork(payload: {
   hunger: number;
   mood: string;
   timeOfDay: TimeOfDay;
+  sketchSummary?: string;
+  sketchElements?: string[];
 }): Promise<GeminiApiResult<{ title: string; explanation: string; svg: string }>> {
   return postPetApi('/api/pet/collab-paint', payload);
 }

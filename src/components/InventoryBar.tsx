@@ -113,6 +113,7 @@ interface InventoryBarProps {
   onStartPcTechProject?: (id: string) => void;
   onUseMiniLab?: (id: string) => void;
   onWatchTv: (id: string) => void;
+  tvCooldownEndTime?: number;
   onOpenPenaltyGame: () => void;
   onOpenFishingGame: (id: string) => void;
   onOpenBasketballGame: (id: string) => void;
@@ -215,6 +216,7 @@ export const InventoryBar: React.FC<InventoryBarProps> = ({
   onStartPcTechProject,
   onUseMiniLab,
   onWatchTv,
+  tvCooldownEndTime = 0,
   onOpenPenaltyGame,
   onOpenFishingGame,
   onOpenBasketballGame,
@@ -289,6 +291,7 @@ export const InventoryBar: React.FC<InventoryBarProps> = ({
   const isSleeping = petState === 'SLEEPING';
 
   const [confirmSellId, setConfirmSellId] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const selectedBarRef = useRef<HTMLDivElement>(null);
   const actionMenuCooldownUntilRef = useRef<number>(0);
   const sellConfirmCooldownUntilRef = useRef<number>(0);
@@ -298,6 +301,20 @@ export const InventoryBar: React.FC<InventoryBarProps> = ({
     Boolean(isSleeping && onWakeUpPet && !placingType && !movingFurnitureId),
     750
   );
+
+  useEffect(() => {
+    if (!selectedFurniture || !isTvFurniture(selectedFurniture.type)) return;
+    if (tvCooldownEndTime <= Date.now()) return;
+    setNowMs(Date.now());
+    const id = window.setInterval(() => {
+      const t = Date.now();
+      setNowMs(t);
+      if (t >= tvCooldownEndTime) {
+        window.clearInterval(id);
+      }
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [selectedFurniture, tvCooldownEndTime]);
 
   const OBJECT_MENU_COOLDOWN_MS = 750;
   const currentSelectedId = selectedFurniture?.id ?? null;
@@ -865,16 +882,31 @@ export const InventoryBar: React.FC<InventoryBarProps> = ({
                 </button>
               )}
 
-              {isTvFurniture(selectedFurniture.type) && !isBroken && (
-                <button
-                  type="button"
-                  disabled={powerCutBlocked}
-                  onClick={guardMenuAction(() => onWatchTv(selectedFurniture.id))}
-                  className="px-3.5 py-1.5 rounded-xl bg-indigo-700 text-white hover:bg-indigo-800 disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer whitespace-nowrap font-semibold"
-                >
-                  {powerCutBlocked ? '🔌 Sem Luz/Água' : '📺 Assistir TV (3 Canais)'}
-                </button>
-              )}
+              {isTvFurniture(selectedFurniture.type) && !isBroken && (() => {
+                const tvCdMs = tvCooldownEndTime > nowMs ? tvCooldownEndTime - nowMs : 0;
+                const tvCdSec = Math.ceil(tvCdMs / 1000);
+                const tvCdMin = Math.floor(tvCdSec / 60);
+                const tvCdRemSec = tvCdSec % 60;
+                const tvCdLabel = `${tvCdMin}:${String(tvCdRemSec).padStart(2, '0')}`;
+                return (
+                  <button
+                    type="button"
+                    disabled={powerCutBlocked}
+                    onClick={guardMenuAction(() => onWatchTv(selectedFurniture.id))}
+                    className={`px-3.5 py-1.5 rounded-xl text-white disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer whitespace-nowrap font-semibold tabular-nums ${
+                      tvCdMs > 0
+                        ? 'bg-slate-600 hover:bg-slate-700'
+                        : 'bg-indigo-700 hover:bg-indigo-800'
+                    }`}
+                  >
+                    {powerCutBlocked
+                      ? '🔌 Sem Luz/Água'
+                      : tvCdMs > 0
+                        ? `⏳ TV em descanso (${tvCdLabel})`
+                        : '📺 Assistir TV (3 Canais)'}
+                  </button>
+                );
+              })()}
 
               {isBedFurniture(selectedFurniture.type) && !isBroken && onSleepOnBed && (
                 <>

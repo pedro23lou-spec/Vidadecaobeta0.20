@@ -2060,7 +2060,7 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                   </div>
                   <div className="space-y-3">
                     <div className="bg-[#F3ECE1] border border-[#E5DDD0] rounded-xl px-3 py-2 text-[11px] text-[#4A4036] flex items-center justify-between gap-2 flex-wrap">
-                      <span>📚 10 títulos com 5 capítulos cada (cooldown de 30min entre capítulos).</span>
+                      <span>📚 10 títulos com 5 capítulos cada (cooldown de 8min entre capítulos).</span>
                       {!hasBookshelf && (
                         <span className="text-amber-900 font-bold">
                           Posicione uma Estante de Livros em casa para ler!

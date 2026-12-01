@@ -13,7 +13,7 @@ import type {
   SeedType,
 } from '../types/game';
 
-export const BOOK_CHAPTER_COOLDOWN_MS = 30 * 60 * 1000; // 30 minutos reais
+export const BOOK_CHAPTER_COOLDOWN_MS = 8 * 60 * 1000; // 8 minutos reais
 export const BOOK_CHAPTER_XP = 18;
 export const BOOK_CHAPTER_FUN = 6;
 export const BOOK_COMPLETE_BONUS_XP = 45;

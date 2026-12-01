@@ -87,6 +87,7 @@ export type PetStatusState =
   | 'WASHING_SINK'
   | 'FISHING_CAST'
   | 'SWIMMING_LAKE'
+  | 'WATCHING_TV'
   | 'BATHING'
   | 'USING_TOILET'
   | 'WORKING'
@@ -519,6 +520,7 @@ export interface PetState {
   /** Cumulative count of severe neglect incidents (0% hunger or filthy hygiene) */
   neglectCount: number;
   activeComputerActivity: ComputerActivity | null;
+  pendingTvChannel?: TvChannelId | null;
   activeWorkReward: number;
   activeWorkLabel: string | null;
   activeWorkXp?: number;

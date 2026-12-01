@@ -1004,6 +1004,8 @@ async function startServer(): Promise<void> {
     const hunger = clampNum(body.hunger, 0, 100, 75);
     const mood = safeStr(body.mood, 60, "inspirado");
     const timeLabel = ALLOWED_TIME_LABELS[String(body.timeOfDay ?? "day")] ?? "dia ensolarado";
+    const sketchSummary = safeStr(body.sketchSummary, 240);
+    const sketchElements = safeStrArray(body.sketchElements, 6, 80);
 
     const personalityBlock = buildPersonalityBlock({
       petName,
@@ -1018,17 +1020,22 @@ async function startServer(): Promise<void> {
       `Você é ${petName}. O jogador acabou de fazer este esboço no quadro branco do cavalete e pediu para você terminar a pintura juntos!`,
       personalityBlock,
       `Humor atual: ${mood} | Momento: ${timeLabel}`,
+      sketchSummary ? `Leitura espacial auxiliar do esboço: ${sketchSummary}` : "",
+      sketchElements.length > 0 ? `Elementos visuais detectados: ${sketchElements.join(", ")}` : "",
       ``,
-      `1. Observe atentamente a imagem do esboço do jogador e identifique o que foi desenhado.`,
-      `2. O esboço original do jogador será mantido na camada de fundo! Portanto, gere um SVG com FUNDO 100% TRANSPARENTE (NÃO coloque nenhum <rect width="200" height="200"> opaco cobrindo tudo!) contendo APENAS os seus novos traços, detalhes coloridos, sombras e enfeites complementares por cima do desenho do jogador.`,
-      `3. Escreva um comentário em primeira pessoa sobre essa pintura em parceria (1 a 2 frases em pt-BR, com concordância de gênero e personalidade coerente).`,
+      `1. Observe atentamente a imagem do esboço do jogador e identifique LITERALMENTE o que foi desenhado (formas, cores e posição: por exemplo, sol no alto, mar e ondas embaixo, céu, casa, coração, árvore, etc.).`,
+      `2. Dê um título e uma explicação 100% fiéis ao tema real do esboço. NUNCA mude para um tema desconexo (não invente planetas, comidas ou objetos que não combinem com o desenho).`,
+      `3. O esboço original do jogador será mantido na camada de fundo! Portanto, gere um SVG com FUNDO 100% TRANSPARENTE (NÃO coloque nenhum <rect width="200" height="200"> opaco cobrindo tudo!) contendo APENAS os seus novos traços, reflexos, nuvens, brilhos ou detalhes que completam exatamente aquela mesma cena.`,
+      `4. Escreva um comentário em primeira pessoa sobre essa pintura em parceria citando o que vocês desenharam juntos (1 a 2 frases em pt-BR, com concordância de gênero e personalidade coerente).`,
       ``,
       `Regras obrigatórias do SVG:`,
       `- Deve começar com <svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg"> e terminar com </svg>.`,
       `- Use de 6 a 14 formas complementares sem cobrir/apagar o esboço central do jogador.`,
       `- NÃO use <script>, <image>, <foreignObject> ou links externos.`,
       `- Retorne APENAS um JSON válido com as chaves "title", "explanation" e "svg".`,
-    ].join("\n");
+    ]
+      .filter(Boolean)
+      .join("\n");
 
     const aiRes = await generateWithGemini(prompt, {
       apiKeyOverride: req.header("x-gemini-api-key") ?? undefined,

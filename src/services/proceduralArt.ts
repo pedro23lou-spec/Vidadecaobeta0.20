@@ -5,6 +5,7 @@ import type {
   PetGender,
   TimeOfDay,
 } from '../types/game';
+import type { SketchAnalysis } from './sketchAnalyzer';
 
 interface ProceduralArtInput {
   petName: string;
@@ -14,6 +15,7 @@ interface ProceduralArtInput {
   appearance: PetAppearance;
   previousTitles?: string[];
   isCollaborative?: boolean;
+  sketchAnalysis?: SketchAnalysis | null;
   memoryInspiration?: {
     inspiredBy: string;
     category: MemoryTopicCategory;
@@ -222,18 +224,197 @@ function buildSceneKitchenStudy(
 function buildCollaborativeOverlay(
   p: { skyTop: string; skyBot: string; ground: string; accent: string; secondary: string; sun: string },
   petColor: string,
-  seed: number
+  seed: number,
+  analysis?: SketchAnalysis | null,
+  timeOfDay: TimeOfDay = 'day'
 ): string {
+  const theme = analysis?.theme ?? 'abstract';
+  const sunX = Math.max(24, Math.min(176, analysis?.sunSpot?.x ?? 150));
+  const sunY = Math.max(22, Math.min(92, analysis?.sunSpot?.y ?? 40));
+  const waterY = Math.max(94, Math.min(166, analysis?.waterTopY ?? 128));
+  const cx = Math.max(36, Math.min(164, analysis?.focusCenter?.x ?? 100));
+  const cy = Math.max(36, Math.min(164, analysis?.focusCenter?.y ?? 100));
+  const cloudX = sunX > 100 ? 44 : 146;
+  const gullX = sunX > 100 ? 78 : 118;
+
+  const sunRays = [0, 45, 90, 135, 180, 225, 270, 315]
+    .map((deg) => {
+      const rad = (deg * Math.PI) / 180;
+      const x1 = (sunX + Math.cos(rad) * 20).toFixed(1);
+      const y1 = (sunY + Math.sin(rad) * 20).toFixed(1);
+      const x2 = (sunX + Math.cos(rad) * 29).toFixed(1);
+      const y2 = (sunY + Math.sin(rad) * 29).toFixed(1);
+      return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#F59E0B" stroke-width="2.2" stroke-linecap="round" opacity="0.72"/>`;
+    })
+    .join('');
+
+  if (theme === 'sun_sea') {
+    const reflY1 = Math.min(186, waterY + 14);
+    const reflY2 = Math.min(190, waterY + 28);
+    const foamY = Math.min(184, waterY + 8);
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">
+      <circle cx="${sunX}" cy="${sunY}" r="23" fill="#FDE047" opacity="0.22"/>
+      ${sunRays}
+      <g opacity="0.78">
+        <ellipse cx="${cloudX}" cy="34" rx="18" ry="7" fill="#BAE6FD"/>
+        <ellipse cx="${cloudX + 10}" cy="30" rx="11" ry="6" fill="#E0F2FE"/>
+      </g>
+      <path d="M${gullX - 10} ${sunY + 16} Q${gullX - 5} ${sunY + 11} ${gullX} ${sunY + 16} Q${gullX + 5} ${sunY + 11} ${gullX + 10} ${sunY + 16}" fill="none" stroke="#334155" stroke-width="1.8" stroke-linecap="round" opacity="0.75"/>
+      <path d="M${gullX + 18} ${sunY + 25} Q${gullX + 22} ${sunY + 21} ${gullX + 26} ${sunY + 25} Q${gullX + 30} ${sunY + 21} ${gullX + 34} ${sunY + 25}" fill="none" stroke="#475569" stroke-width="1.5" stroke-linecap="round" opacity="0.65"/>
+      <line x1="${sunX - 16}" y1="${reflY1}" x2="${sunX + 16}" y2="${reflY1}" stroke="#FACC15" stroke-width="2.6" stroke-linecap="round" opacity="0.72"/>
+      <line x1="${sunX - 10}" y1="${reflY2}" x2="${sunX + 10}" y2="${reflY2}" stroke="#FDE047" stroke-width="2.2" stroke-linecap="round" opacity="0.68"/>
+      <path d="M18 ${foamY} Q44 ${foamY - 5} 70 ${foamY} T122 ${foamY} T178 ${foamY}" fill="none" stroke="#38BDF8" stroke-width="2.4" stroke-linecap="round" opacity="0.68"/>
+    </svg>`;
+  }
+
+  if (theme === 'sea') {
+    const foamY = Math.min(182, waterY + 12);
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">
+      <g opacity="0.75">
+        <ellipse cx="48" cy="36" rx="18" ry="7" fill="#BAE6FD"/>
+        <ellipse cx="144" cy="44" rx="16" ry="6.5" fill="#E0F2FE"/>
+      </g>
+      <path d="M84 48 Q89 43 94 48 Q99 43 104 48" fill="none" stroke="#334155" stroke-width="1.8" stroke-linecap="round" opacity="0.72"/>
+      <path d="M108 58 Q112 54 116 58 Q120 54 124 58" fill="none" stroke="#475569" stroke-width="1.5" stroke-linecap="round" opacity="0.65"/>
+      <path d="M16 ${foamY} Q46 ${foamY - 6} 76 ${foamY} T136 ${foamY} T184 ${foamY}" fill="none" stroke="#38BDF8" stroke-width="2.5" stroke-linecap="round" opacity="0.72"/>
+      <path d="M28 ${Math.min(190, foamY + 18)} Q60 ${foamY + 13} 94 ${Math.min(190, foamY + 18)} T168 ${Math.min(190, foamY + 18)}" fill="none" stroke="#0284C7" stroke-width="2.2" stroke-linecap="round" opacity="0.58"/>
+    </svg>`;
+  }
+
+  if (theme === 'sun_sky') {
+    const baseY = Math.min(180, Math.max(146, analysis?.horizonY ?? 164));
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">
+      <circle cx="${sunX}" cy="${sunY}" r="24" fill="#FDE047" opacity="0.22"/>
+      ${sunRays}
+      <ellipse cx="${cloudX}" cy="42" rx="20" ry="7.5" fill="#BAE6FD" opacity="0.76"/>
+      <ellipse cx="${cloudX + 12}" cy="37" rx="12" ry="6" fill="#E0F2FE" opacity="0.8"/>
+      <path d="M${gullX - 9} ${sunY + 18} Q${gullX - 4} ${sunY + 13} ${gullX + 1} ${sunY + 18} Q${gullX + 6} ${sunY + 13} ${gullX + 11} ${sunY + 18}" fill="none" stroke="#475569" stroke-width="1.7" stroke-linecap="round" opacity="0.72"/>
+      <path d="M16 ${baseY + 8} Q68 ${baseY - 2} 124 ${baseY + 6} T184 ${baseY + 4}" fill="none" stroke="#22C55E" stroke-width="2.6" stroke-linecap="round" opacity="0.58"/>
+    </svg>`;
+  }
+
+  if (theme === 'house') {
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">
+      <circle cx="158" cy="34" r="11" fill="${timeOfDay === 'night' ? '#FEF9C3' : '#FACC15'}" opacity="0.78"/>
+      <circle cx="${Math.min(160, cx + 22)}" cy="42" r="5" fill="#CBD5E1" opacity="0.65"/>
+      <circle cx="${Math.min(168, cx + 28)}" cy="31" r="6.5" fill="#E2E8F0" opacity="0.62"/>
+      <path d="M18 172 Q58 164 100 172 T184 168" fill="none" stroke="#16A34A" stroke-width="3" stroke-linecap="round" opacity="0.65"/>
+      <circle cx="34" cy="166" r="4" fill="#F472B6" opacity="0.85"/>
+      <circle cx="166" cy="164" r="4" fill="#FBBF24" opacity="0.85"/>
+    </svg>`;
+  }
+
+  if (theme === 'heart_warm') {
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">
+      <circle cx="${cx}" cy="${cy}" r="54" fill="none" stroke="#FB7185" stroke-width="2" stroke-dasharray="6 6" opacity="0.48"/>
+      <circle cx="34" cy="38" r="5" fill="#F472B6" opacity="0.78"/>
+      <circle cx="166" cy="40" r="4.5" fill="#FBBF24" opacity="0.78"/>
+      <circle cx="38" cy="162" r="4.5" fill="#FBBF24" opacity="0.75"/>
+      <circle cx="162" cy="158" r="5" fill="#FB7185" opacity="0.75"/>
+      <path d="M28 96 L32 88 L36 96 L44 100 L36 104 L32 112 L28 104 L20 100 Z" fill="#F59E0B" opacity="0.68"/>
+      <path d="M168 92 L171 86 L174 92 L180 95 L174 98 L171 104 L168 98 L162 95 Z" fill="#EC4899" opacity="0.68"/>
+    </svg>`;
+  }
+
+  if (theme === 'floral') {
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">
+      <circle cx="162" cy="34" r="10" fill="#FACC15" opacity="0.72"/>
+      <path d="M24 166 Q44 152 60 166" fill="none" stroke="#22C55E" stroke-width="2.5" stroke-linecap="round" opacity="0.72"/>
+      <path d="M140 164 Q158 150 176 164" fill="none" stroke="#16A34A" stroke-width="2.5" stroke-linecap="round" opacity="0.72"/>
+      <circle cx="36" cy="54" r="3.5" fill="#FBBF24" opacity="0.82"/>
+      <circle cx="43" cy="52" r="3" fill="#BAE6FD" opacity="0.8"/>
+      <circle cx="152" cy="142" r="4" fill="#F472B6" opacity="0.75"/>
+    </svg>`;
+  }
+
+  if (theme === 'night_sky') {
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">
+      <circle cx="32" cy="30" r="2.6" fill="#FACC15" opacity="0.88"/>
+      <circle cx="76" cy="24" r="2" fill="#38BDF8" opacity="0.82"/>
+      <circle cx="146" cy="32" r="2.8" fill="#FDE047" opacity="0.88"/>
+      <circle cx="168" cy="64" r="2.2" fill="#A78BFA" opacity="0.8"/>
+      <circle cx="38" cy="148" r="2.6" fill="#FDE047" opacity="0.76"/>
+      <circle cx="158" cy="154" r="2.4" fill="#38BDF8" opacity="0.76"/>
+    </svg>`;
+  }
+
+  if (theme === 'landscape') {
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">
+      <ellipse cx="48" cy="36" rx="18" ry="6.5" fill="#BAE6FD" opacity="0.76"/>
+      <ellipse cx="146" cy="44" rx="16" ry="6" fill="#E0F2FE" opacity="0.72"/>
+      <path d="M84 44 Q89 39 94 44 Q99 39 104 44" fill="none" stroke="#334155" stroke-width="1.6" stroke-linecap="round" opacity="0.68"/>
+      <path d="M18 176 Q64 166 112 174 T184 170" fill="none" stroke="${p.secondary}" stroke-width="2.6" stroke-linecap="round" opacity="0.65"/>
+    </svg>`;
+  }
+
   const star1X = 24 + (seed % 32);
   const star2X = 152 + ((seed >> 2) % 28);
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">
-    <rect x="6" y="6" width="188" height="188" rx="12" fill="none" stroke="${p.accent}" stroke-width="3" stroke-dasharray="10 6" opacity="0.65"/>
-    <circle cx="${star1X}" cy="28" r="7" fill="${p.sun}" opacity="0.82"/>
-    <circle cx="${star2X}" cy="34" r="5.5" fill="${p.secondary}" opacity="0.78"/>
-    <path d="M16 172 Q58 152 104 168 T184 162" fill="none" stroke="${p.accent}" stroke-width="3.2" stroke-linecap="round" opacity="0.75"/>
-    <circle cx="34" cy="166" r="6" fill="${petColor}" opacity="0.82"/>
-    <circle cx="166" cy="154" r="4.5" fill="${p.sun}" opacity="0.82"/>
+    <rect x="8" y="8" width="184" height="184" rx="12" fill="none" stroke="${p.accent}" stroke-width="2.5" stroke-dasharray="10 6" opacity="0.58"/>
+    <circle cx="${star1X}" cy="28" r="5.5" fill="${p.sun}" opacity="0.78"/>
+    <circle cx="${star2X}" cy="34" r="4.5" fill="${p.secondary}" opacity="0.75"/>
+    <path d="M20 170 Q62 154 106 168 T180 162" fill="none" stroke="${p.accent}" stroke-width="2.8" stroke-linecap="round" opacity="0.68"/>
+    <circle cx="34" cy="164" r="5" fill="${petColor}" opacity="0.78"/>
   </svg>`;
+}
+
+function buildCollabCopyFromAnalysis(
+  analysis: SketchAnalysis,
+  mood: string
+): { title: string; explanation: string } {
+  const details = analysis.detectedElements.join(' e ');
+  switch (analysis.theme) {
+    case 'sun_sea':
+      return {
+        title: 'Parceria: Sol e Ondas no Mar',
+        explanation: `Vi ${details || 'o sol e as ondas do mar'} no seu esboço e completei com raios dourados, nuvens, gaivotas e reflexo na água (${mood})!`,
+      };
+    case 'sea':
+      return {
+        title: 'Parceria: Brisa e Ondas do Mar',
+        explanation: `Segui as ondas azuis que você desenhou e acrescentei espuma do mar, nuvens suaves e gaivotas no céu (${mood})!`,
+      };
+    case 'sun_sky':
+      return {
+        title: 'Parceria: Dia de Sol no Céu',
+        explanation: `Mantive o sol que você desenhou em destaque, somando raios luminosos, nuvens leves e linha de horizonte (${mood})!`,
+      };
+    case 'house':
+      return {
+        title: 'Parceria: Casinha Aconchegante',
+        explanation: `Continuei a casinha do seu esboço com fumacinha na chaminé, céu iluminado e florzinhas no jardim (${mood})!`,
+      };
+    case 'heart_warm':
+      return {
+        title: 'Parceria: Traço Cheio de Carinho',
+        explanation: `Completei o destaque vermelho do seu desenho com brilhos delicados e moldura afetuosa ao redor (${mood})!`,
+      };
+    case 'floral':
+      return {
+        title: 'Parceria: Jardim Florido',
+        explanation: `Combinei com os traços botânicos do seu esboço adicionando folhinhas, luz solar e pontinhos de jardim (${mood})!`,
+      };
+    case 'night_sky':
+      return {
+        title: 'Parceria: Céu Estrelado',
+        explanation: `Realcei a cena noturna do seu desenho com pequenas estrelas e brilhos pelo céu (${mood})!`,
+      };
+    case 'landscape':
+      return {
+        title: 'Parceria: Paisagem ao Ar Livre',
+        explanation: `Acompanhei a composição de paisagem do seu esboço acrescentando nuvens, passarinhos e detalhes no horizonte (${mood})!`,
+      };
+    default: {
+      const colorDesc =
+        analysis.dominantColors.length > 0
+          ? ` nas cores ${analysis.dominantColors.slice(0, 3).join(', ')}`
+          : '';
+      return {
+        title: 'Parceria: Composição Criativa',
+        explanation: `Preservei seus traços originais${colorDesc} e adicionei detalhes harmônicos e assinatura embaixo (${mood})!`,
+      };
+    }
+  }
 }
 
 export function composeCollaborativeSvg(
@@ -329,10 +510,18 @@ export function generateProceduralPainting(input: ProceduralArtInput): Procedura
   const chosen = pick(pool, seed >> 2);
 
   if (input.isCollaborative) {
+    if (input.sketchAnalysis) {
+      const copy = buildCollabCopyFromAnalysis(input.sketchAnalysis, input.mood);
+      return {
+        title: copy.title,
+        explanation: copy.explanation,
+        svg: buildCollaborativeOverlay(palette, petColor, seed, input.sketchAnalysis, input.timeOfDay),
+      };
+    }
     return {
       title: `Parceria: ${chosen.title}`,
       explanation: `Mantive seu esboço original no cavalete, adicionei detalhes e assinei embaixo (${input.mood})!`,
-      svg: buildCollaborativeOverlay(palette, petColor, seed),
+      svg: buildCollaborativeOverlay(palette, petColor, seed, null, input.timeOfDay),
     };
   }
 

@@ -276,7 +276,7 @@ export const BookshelfModal: React.FC<BookshelfModalProps> = ({
             <div className="space-y-3">
               <div className="bg-[#F3ECE1] border border-[#E5DDD0] rounded-2xl p-3 text-xs text-[#4A4036] flex flex-wrap items-center justify-between gap-2">
                 <span>
-                  Cada livro tem <strong>5 capítulos</strong> (intervalo de 30 min entre capítulos).
+                  Cada livro tem <strong>5 capítulos</strong> (intervalo de 8 min entre capítulos).
                   Livros concluídos ajudam no currículo e promoções futuras!
                 </span>
                 <span className="font-bold text-amber-900">Compre livros na Loja da Cidade</span>

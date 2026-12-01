@@ -13,6 +13,7 @@ import type {
   SeedType,
   TimeOfDay,
   TraitKey,
+  TvChannelId,
   Vec2,
   WeatherType,
   WorkGig,
@@ -158,6 +159,7 @@ export interface PetTickCallbacks {
   onFishingCastSplash?: () => void;
   onFinishFishingCast?: (pet: PetState) => void;
   onFinishLakeSwim?: (pet: PetState) => void;
+  onFinishWatchingTv?: (furnitureId: string | null, channel: TvChannelId, pet: PetState) => void;
 }
 
 function addTraitWithBonus(pet: PetState, key: TraitKey, baseDelta: number): void {
@@ -366,6 +368,53 @@ export function getApproachPoint(item: PlacedFurniture, houseTier: HouseTier = 0
     }
   }
   return { x: item.x, y: item.y + 34 };
+}
+
+export function getTvWatchApproachPoint(
+  tv: PlacedFurniture,
+  furniture: PlacedFurniture[],
+  houseTier: HouseTier = 0
+): Vec2 {
+  const seats = furniture
+    .filter((f) => !f.isBroken && (f.type === 'sofa' || f.type === 'armchair'))
+    .map((f) => ({
+      item: f,
+      priority: f.type === 'sofa' ? 0 : 1,
+      dist: Math.hypot(f.x - tv.x, f.y - tv.y),
+    }))
+    .filter((entry) => entry.dist <= 340)
+    .sort((a, b) => (a.priority !== b.priority ? a.priority - b.priority : a.dist - b.dist));
+
+  const isSpotFree = (pt: Vec2): boolean => {
+    if (isPointBlocked(pt.x, pt.y, 16, houseTier)) return false;
+    if (Math.hypot(pt.x - tv.x, pt.y - tv.y) < 26) return false;
+    return true;
+  };
+
+  for (const seatEntry of seats) {
+    const seat = seatEntry.item;
+    const dx = tv.x - seat.x;
+    const dy = tv.y - seat.y;
+    const len = Math.hypot(dx, dy) || 1;
+    const ux = dx / len;
+    const uy = dy / len;
+
+    const candidates: Vec2[] = [
+      { x: seat.x + ux * 34, y: seat.y + uy * 34 },
+      { x: seat.x + ux * 42, y: seat.y + uy * 42 },
+      { x: seat.x, y: seat.y + 34 },
+      { x: seat.x + 36, y: seat.y + 8 },
+      { x: seat.x - 36, y: seat.y + 8 },
+      { x: seat.x, y: seat.y - 34 },
+    ];
+    for (const c of candidates) {
+      if (isSpotFree(c)) {
+        return c;
+      }
+    }
+  }
+
+  return getApproachPoint(tv, houseTier);
 }
 
 export function getPondApproachPoint(from: Vec2, houseTier: HouseTier = 0): Vec2 {
@@ -750,6 +799,7 @@ export function stepPetSimulation(
     pet.state !== 'USING_TOILET' &&
     pet.state !== 'PLAYING_BALL' &&
     pet.state !== 'PLAYING_MUSIC' &&
+    pet.state !== 'WATCHING_TV' &&
     !(pet.state === 'BROWSING' && pet.activeComputerActivity !== 'research')
   ) {
     const messFunDrain = messCount > 0 ? Math.min(0.16, messCount * 0.07) : 0;
@@ -847,7 +897,8 @@ export function stepPetSimulation(
     pet.state !== 'WASHING_SINK' &&
     pet.state !== 'GARDENING' &&
     pet.state !== 'FISHING_CAST' &&
-    pet.state !== 'SWIMMING_LAKE'
+    pet.state !== 'SWIMMING_LAKE' &&
+    pet.state !== 'WATCHING_TV'
   ) {
     pet.boredom = Math.min(100, pet.boredom + 1.1 * dt);
   }
@@ -1210,6 +1261,33 @@ export function stepPetSimulation(
         } else if (finishedAct === 'sus') {
           setBubble(pet, 'Ninguém viu nada... hehehe', 'thought', 4.2);
         }
+      }
+      return;
+    }
+
+    case 'WATCHING_TV': {
+      pet.vx = 0;
+      pet.vy = 0;
+      pet.isLookingAtScreen = false;
+      const tvItem = furniture.find((f) => f.id === pet.targetFurnitureId && isTvFurniture(f.type));
+      if (tvItem) {
+        const dx = tvItem.x - pet.x;
+        const dy = tvItem.y - pet.y;
+        const dist = Math.hypot(dx, dy) || 1;
+        pet.lookX = dx / dist;
+        pet.lookY = dy / dist;
+      }
+      pet.boredom = Math.max(0, pet.boredom - 12 * dtReal);
+      pet.stateTimer -= dtReal;
+      if (pet.stateTimer <= 0) {
+        const finishedTvId = pet.targetFurnitureId;
+        const finishedChannel: TvChannelId = pet.pendingTvChannel ?? 'movies';
+        pet.state = 'WANDERING';
+        pet.targetFurnitureId = null;
+        pet.pendingTvChannel = null;
+        pet.stateTimer = 1.4;
+        pet.happyEyesTimer = Math.max(pet.happyEyesTimer, 2.0);
+        callbacks.onFinishWatchingTv?.(finishedTvId, finishedChannel, pet);
       }
       return;
     }

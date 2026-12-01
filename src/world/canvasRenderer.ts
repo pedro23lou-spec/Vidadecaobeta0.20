@@ -5183,8 +5183,9 @@ function drawPet(
   const isFishingCast = pet.state === 'FISHING_CAST';
   const isWashingSink = pet.state === 'WASHING_SINK';
   const isGardening = pet.state === 'GARDENING';
+  const isWatchingTv = pet.state === 'WATCHING_TV';
   const sinkScrubOffsetX = isWashingSink ? Math.sin(timeSec * 15) * 4.5 : 0;
-  const swimBobY = isSwimming ? Math.sin(timeSec * 7.5) * 2.5 + 4 : 0;
+  const swimBobY = isSwimming ? Math.sin(timeSec * 7.5) * 2.5 + 4 : isWatchingTv ? Math.sin(timeSec * 4.2) * 1.4 : 0;
 
   const cosR = Math.cos(cameraRotation);
   const sinR = Math.sin(cameraRotation);
@@ -5226,7 +5227,7 @@ function drawPet(
     isEating,
     isPainting,
     isCalling,
-    isHappyEyes: isHappyEyes || isSwimming,
+    isHappyEyes: isHappyEyes || isSwimming || isWatchingTv,
     isComplaining,
     isGrumpy: pet.grumpyTimer > 0 || pet.affinity < 26 || (pet.hygiene ?? 100) < 25,
     moodEmotion,
@@ -5341,6 +5342,21 @@ function drawPet(
         ctx.ellipse(bobberTargetX, bobberTargetY, ripR, ripR * 0.65, 0, 0, Math.PI * 2);
         ctx.stroke();
       }
+    }
+    ctx.restore();
+  }
+
+  if (isWatchingTv) {
+    ctx.save();
+    for (let i = 0; i < 2; i++) {
+      const phase = (timeSec * 0.9 + i * 0.5) % 1;
+      const sx = pet.x + (i === 0 ? -12 : 12) + Math.sin(timeSec * 4 + i) * 3;
+      const sy = pet.y - 18 - phase * 18;
+      ctx.globalAlpha = Math.max(0.15, 1 - phase);
+      ctx.fillStyle = i === 0 ? '#38BDF8' : '#FACC15';
+      ctx.beginPath();
+      ctx.arc(sx, sy, 2.3, 0, Math.PI * 2);
+      ctx.fill();
     }
     ctx.restore();
   }
@@ -6643,6 +6659,7 @@ export function renderWorldCanvas(opts: RenderOptions): void {
       (pet.state === 'PAINTING' ||
         pet.state === 'INSPIRING' ||
         pet.state === 'BROWSING' ||
+        pet.state === 'WATCHING_TV' ||
         pet.state === 'WRITING_DIARY' ||
         pet.state === 'PLAYING_BALL' ||
         pet.state === 'PLAYING_MUSIC' ||
