@@ -58,6 +58,10 @@ interface ChatDrawerProps {
   unlockedAccessories: AccessoryStyle[];
   onSelectAccessory: (acc: AccessoryStyle) => void;
   hideFloatingLauncher?: boolean;
+  chatResistance?: number;
+  diaryApologyStatus?: 'none' | 'eligible' | 'blocked_repeat';
+  diaryApologyBlockedUntil?: number;
+  isGrumpy?: boolean;
 }
 
 const TRAIT_META: Array<{ key: TraitKey; label: string }> = [
@@ -106,9 +110,17 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
   unlockedAccessories,
   onSelectAccessory,
   hideFloatingLauncher = false,
+  chatResistance = 0,
+  diaryApologyStatus = 'none',
+  diaryApologyBlockedUntil,
+  isGrumpy = false,
 }) => {
   const [inputText, setInputText] = useState('');
   const [showProfile, setShowProfile] = useState(false);
+  const [showCalmedFlash, setShowCalmedFlash] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const prevResistanceRef = useRef(chatResistance);
+  const prevApologyStatusRef = useRef(diaryApologyStatus);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const { guard, isGuarded } = useMenuOpenGuard(isOpen);
 
@@ -117,8 +129,31 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
       messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     } else {
       setShowProfile(false);
+      setShowCalmedFlash(false);
     }
   }, [isOpen, messages.length, isSending]);
+
+  useEffect(() => {
+    const droppedToCalm =
+      (prevResistanceRef.current > 0 && chatResistance <= 0) ||
+      (prevApologyStatusRef.current === 'eligible' &&
+        diaryApologyStatus === 'none' &&
+        chatResistance <= 0);
+    prevResistanceRef.current = chatResistance;
+    prevApologyStatusRef.current = diaryApologyStatus;
+    if (droppedToCalm && isOpen) {
+      setShowCalmedFlash(true);
+      const t = window.setTimeout(() => setShowCalmedFlash(false), 5000);
+      return () => window.clearTimeout(t);
+    }
+  }, [chatResistance, diaryApologyStatus, isOpen]);
+
+  useEffect(() => {
+    if (!isOpen || !diaryApologyBlockedUntil || diaryApologyBlockedUntil <= Date.now()) return;
+    setNowMs(Date.now());
+    const id = window.setInterval(() => setNowMs(Date.now()), 15000);
+    return () => window.clearInterval(id);
+  }, [isOpen, diaryApologyBlockedUntil]);
 
   const isBatteryDepleted = socialBattery <= 0;
   const isBatteryRecharging = socialBattery < socialBatteryMax;
@@ -242,6 +277,80 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Discreet Apaziguando Bar (shown only when calming/upset/apology is relevant) */}
+      {(() => {
+        const clampedRes = Math.max(0, Math.min(100, chatResistance));
+        const pacifyPct = Math.round(
+          showCalmedFlash && clampedRes === 0
+            ? 100
+            : isGrumpy && clampedRes === 0 && diaryApologyStatus === 'none'
+              ? 65
+              : 100 - clampedRes
+        );
+        const blockedRemainingMin =
+          diaryApologyStatus === 'blocked_repeat' && diaryApologyBlockedUntil
+            ? Math.max(1, Math.ceil((diaryApologyBlockedUntil - nowMs) / 60000))
+            : null;
+        const shouldShowPacifyBar =
+          clampedRes > 0 ||
+          affinityRounded <= 0 ||
+          diaryApologyStatus !== 'none' ||
+          isGrumpy ||
+          showCalmedFlash;
+        if (!shouldShowPacifyBar) return null;
+
+        const isBlocked = diaryApologyStatus === 'blocked_repeat';
+        const barFillCls = isBlocked
+          ? 'bg-rose-500'
+          : pacifyPct >= 75
+            ? 'bg-emerald-500'
+            : pacifyPct >= 35
+              ? 'bg-amber-500'
+              : 'bg-rose-500';
+        const labelText = isBlocked
+          ? `⏳ Desculpa bloqueada${blockedRemainingMin ? ` · ${blockedRemainingMin}m` : ''}`
+          : pacifyPct >= 100
+            ? '🕊️ Apaziguando · Em paz!'
+            : diaryApologyStatus === 'eligible'
+              ? '🕊️ Apaziguando · Pedido de desculpa'
+              : '🕊️ Apaziguando';
+
+        return (
+          <div
+            className={`px-3.5 py-1.5 border-b shrink-0 space-y-1 ${
+              isBlocked
+                ? 'bg-rose-50/80 border-rose-200'
+                : pacifyPct >= 100
+                  ? 'bg-emerald-50/75 border-emerald-200'
+                  : 'bg-[#FBF7EF] border-[#EAE1D3]'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2 text-[10.5px]">
+              <span
+                className={`font-semibold truncate ${
+                  isBlocked
+                    ? 'text-rose-800'
+                    : pacifyPct >= 100
+                      ? 'text-emerald-800'
+                      : 'text-[#5C5044]'
+                }`}
+              >
+                {labelText}
+              </span>
+              <span className="tabular-nums font-bold text-[#2B2520] shrink-0">
+                {pacifyPct}%
+              </span>
+            </div>
+            <div className="h-1.5 w-full bg-[#E5DDD0] rounded-full overflow-hidden">
+              <div
+                className={`h-full rounded-full transition-all duration-500 ${barFillCls}`}
+                style={{ width: `${Math.max(4, Math.min(100, pacifyPct))}%` }}
+              />
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Mini Pet Profile Card: Affinity + Evolution Stage + Gender/Temperament + Traits + Skills */}
       {showProfile && (

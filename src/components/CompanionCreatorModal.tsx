@@ -21,6 +21,7 @@ import type {
   PetCreatorTraitId,
   PetGender,
   PetTraits,
+  PlayerGender,
 } from '../types/game';
 import {
   createPetAppearance,
@@ -35,6 +36,7 @@ import {
   computePetArchetypeAndProfile,
   EXACT_CREATOR_TRAITS,
   GENDER_OPTIONS,
+  PLAYER_GENDER_OPTIONS,
   getCreatorTraitLabels,
   getPetAgeLabel,
   PET_CREATOR_TRAIT_CATALOG,
@@ -48,6 +50,8 @@ import { PetColorPickerModal, type PetColorFieldKey } from './PetColorPickerModa
 export interface CompanionConfirmPayload {
   name: string;
   gender: PetGender;
+  playerName: string;
+  playerGender: PlayerGender;
   age: number;
   initialTemperament: InitialTemperament;
   creatorTraits: PetCreatorTraitId[];
@@ -64,6 +68,8 @@ interface CompanionCreatorModalProps {
   isOpen: boolean;
   canCancel: boolean;
   onCancel: () => void;
+  initialPlayerName?: string;
+  initialPlayerGender?: PlayerGender;
   socialBattery: number;
   socialBatteryNextRechargeMs: number;
   onConsumeSocialBattery: (cost: number) => boolean;
@@ -74,7 +80,7 @@ type CreatorStep = 1 | 2 | 3 | 4 | 5;
 
 const STEP_META: Array<{ step: CreatorStep; shortLabel: string; title: string }> = [
   { step: 1, shortLabel: '1. IA', title: 'Conexão com IA Gemini' },
-  { step: 2, shortLabel: '2. Dados', title: 'Nome, Sexo e Idade' },
+  { step: 2, shortLabel: '2. Dados', title: 'Você e Seu Pet' },
   { step: 3, shortLabel: '3. Visual', title: 'Visual, Cores e Acessórios' },
   { step: 4, shortLabel: '4. Traços', title: 'Personalidade e Modo' },
   { step: 5, shortLabel: '5. Início', title: 'Prévia da Aventura' },
@@ -177,6 +183,8 @@ export const CompanionCreatorModal: React.FC<CompanionCreatorModalProps> = ({
   isOpen,
   canCancel,
   onCancel,
+  initialPlayerName = '',
+  initialPlayerGender = 'homem',
   socialBattery,
   socialBatteryNextRechargeMs,
   onConsumeSocialBattery,
@@ -191,6 +199,8 @@ export const CompanionCreatorModal: React.FC<CompanionCreatorModalProps> = ({
   const [hasLocalKey, setHasLocalKey] = useState(() => getStoredGeminiApiKey().length > 0);
   const [hasServerKey, setHasServerKey] = useState(false);
 
+  const [playerName, setPlayerName] = useState(initialPlayerName);
+  const [playerGender, setPlayerGender] = useState<PlayerGender>(initialPlayerGender);
   const [name, setName] = useState('Pitoco');
   const [gender, setGender] = useState<PetGender>('masculino');
   const [age, setAge] = useState<number>(2);
@@ -243,6 +253,8 @@ export const CompanionCreatorModal: React.FC<CompanionCreatorModalProps> = ({
     setStep(1);
     setSelectedTraits([]);
     setAdultMode(true);
+    setPlayerName((prev) => (prev.trim().length > 0 ? prev : initialPlayerName));
+    setPlayerGender((prev) => prev || initialPlayerGender);
     setHasLocalKey(getStoredGeminiApiKey().length > 0);
     setAiModeChoice(isAiOfflineMode() ? 'offline' : 'ai');
     setVisualFeedback(null);
@@ -256,7 +268,7 @@ export const CompanionCreatorModal: React.FC<CompanionCreatorModalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [isOpen]);
+  }, [isOpen, initialPlayerName, initialPlayerGender]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -304,6 +316,7 @@ export const CompanionCreatorModal: React.FC<CompanionCreatorModalProps> = ({
 
   if (!isOpen) return null;
 
+  const trimmedPlayerName = playerName.trim().slice(0, 24);
   const trimmedName = name.trim().slice(0, 24);
   const parsedTypedAge = Number(ageInput.trim());
   const hasValidAge =
@@ -317,7 +330,7 @@ export const CompanionCreatorModal: React.FC<CompanionCreatorModalProps> = ({
 
   const canProceedFromStep = (targetStep: CreatorStep): boolean => {
     if (targetStep === 1) return true;
-    if (targetStep === 2) return trimmedName.length >= 1 && hasValidAge;
+    if (targetStep === 2) return trimmedPlayerName.length >= 1 && trimmedName.length >= 1 && hasValidAge;
     if (targetStep === 3) return true;
     if (targetStep === 4) return selectedTraits.length === EXACT_CREATOR_TRAITS;
     return true;
@@ -420,6 +433,8 @@ export const CompanionCreatorModal: React.FC<CompanionCreatorModalProps> = ({
       exportedAt: new Date().toISOString(),
       name: trimmedName || 'Pitoco',
       gender,
+      playerName: trimmedPlayerName || undefined,
+      playerGender,
       age: safeAge,
       appearance,
       creatorTraits: selectedTraits,
@@ -514,6 +529,12 @@ export const CompanionCreatorModal: React.FC<CompanionCreatorModalProps> = ({
       if (sourcePet.gender === 'feminino' || sourcePet.gender === 'masculino') {
         setGender(sourcePet.gender);
       }
+      if (typeof sourcePet.playerName === 'string' && sourcePet.playerName.trim()) {
+        setPlayerName(sourcePet.playerName.trim().slice(0, 24));
+      }
+      if (sourcePet.playerGender === 'homem' || sourcePet.playerGender === 'mulher') {
+        setPlayerGender(sourcePet.playerGender);
+      }
       if (typeof sourcePet.age === 'number' && Number.isFinite(sourcePet.age)) {
         const cleanAge = Math.max(1, Math.round(sourcePet.age));
         setAge(cleanAge);
@@ -572,6 +593,8 @@ export const CompanionCreatorModal: React.FC<CompanionCreatorModalProps> = ({
     onConfirmCompanion({
       name: trimmedName || 'Pitoco',
       gender,
+      playerName: trimmedPlayerName || (playerGender === 'mulher' ? 'Amiga' : 'Amigo'),
+      playerGender,
       age: safeAge,
       initialTemperament: archetypeProfile.initialTemperament,
       creatorTraits: selectedTraits,
@@ -720,9 +743,74 @@ export const CompanionCreatorModal: React.FC<CompanionCreatorModalProps> = ({
             </div>
           )}
 
-          {/* ETAPA 2 — NAME, GENDER & AGE */}
+          {/* ETAPA 2 — PLAYER IDENTITY + PET NAME, GENDER & AGE */}
           {step === 2 && (
             <div className="space-y-4 max-w-xl mx-auto">
+              <div className="rounded-2xl bg-[#F5EFE6] border border-[#DFD5C5] p-3.5 sm:p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-amber-800">
+                    Sobre Você (Jogador)
+                  </span>
+                  <span className="text-[11px] text-[#6C6054]">
+                    O pet vai te chamar pelo nome
+                  </span>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="wizard-player-name"
+                    className="block text-xs font-bold text-[#2B2520] mb-1.5"
+                  >
+                    Seu Nome
+                  </label>
+                  <input
+                    id="wizard-player-name"
+                    type="text"
+                    value={playerName}
+                    maxLength={24}
+                    onChange={(e) => setPlayerName(e.target.value)}
+                    placeholder="Ex: Pedro, Ana, Lucas, Bia..."
+                    className="w-full bg-white border border-[#DFD5C5] rounded-xl px-3.5 py-2.5 text-base text-[#2B2520] focus:outline-none focus:border-amber-600"
+                  />
+                  {trimmedPlayerName.length === 0 && (
+                    <p className="mt-1 text-[11px] text-rose-700 font-semibold">
+                      Digite seu nome para que o pet fale diretamente com você.
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <span className="block text-xs font-bold text-[#2B2520] mb-1.5">
+                    Eu sou:
+                  </span>
+                  <div
+                    className="grid grid-cols-2 gap-2.5"
+                    role="radiogroup"
+                    aria-label="Eu sou"
+                  >
+                    {PLAYER_GENDER_OPTIONS.map((opt) => {
+                      const active = playerGender === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          onClick={guard(() => setPlayerGender(opt.value))}
+                          className={`px-4 py-2.5 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[#2B2520] text-[#FAF7F2] border-[#2B2520]'
+                              : 'bg-white text-[#2B2520] border-[#DFD5C5] hover:bg-[#EFE8DC]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
               <div>
                 <label
                   htmlFor="wizard-pet-name"
@@ -747,7 +835,7 @@ export const CompanionCreatorModal: React.FC<CompanionCreatorModalProps> = ({
               </div>
 
               <div>
-                <span className="block text-xs font-bold text-[#2B2520] mb-1.5">Sexo</span>
+                <span className="block text-xs font-bold text-[#2B2520] mb-1.5">Sexo do Pet</span>
                 <div className="grid grid-cols-2 gap-2.5" role="radiogroup" aria-label="Sexo do pet">
                   {GENDER_OPTIONS.map((opt) => {
                     const active = gender === opt.value;
@@ -1374,7 +1462,12 @@ export const CompanionCreatorModal: React.FC<CompanionCreatorModalProps> = ({
                 <div className="rounded-2xl bg-white border border-[#DFD5C5] p-3.5 space-y-2 text-xs text-[#3D352E]">
                   <div className="flex flex-wrap gap-x-3 gap-y-1">
                     <span>
-                      <strong>Sexo:</strong> {GENDER_OPTIONS.find((g) => g.value === gender)?.label}
+                      <strong>Você:</strong> {trimmedPlayerName || 'Amigo'} (
+                      {PLAYER_GENDER_OPTIONS.find((g) => g.value === playerGender)?.label})
+                    </span>
+                    <span>·</span>
+                    <span>
+                      <strong>Sexo do Pet:</strong> {GENDER_OPTIONS.find((g) => g.value === gender)?.label}
                     </span>
                     <span>·</span>
                     <span>

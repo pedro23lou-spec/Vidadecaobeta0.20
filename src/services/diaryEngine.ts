@@ -11,6 +11,7 @@ import type {
 } from '../types/game';
 import { canRunAutonomousAi, markAutonomousAiUsed } from './socialBattery';
 import { composeStyleVariationDiary } from './petMemoryEngine';
+import { getPlayerAddressMeta } from './petPersonality';
 
 export const DIARY_AI_LIMITER_STORAGE_KEY = 'cantinho_pet_diary_ai_limiter_v1';
 export const DIARY_USED_PHRASES_STORAGE_KEY = 'cantinho_pet_diary_used_phrases_v1';
@@ -158,7 +159,7 @@ export function detectDiaryMilestoneEvent(
     if (/fruto dourado|dourad/.test(lower)) {
       return { isMilestone: true, reason: 'golden_harvest', signature: `ev:${lower.slice(0, 64)}` };
     }
-    if (/peguei o humano tentando ler/.test(lower)) {
+    if (/tentando ler meu diário|peguei o humano tentando ler/.test(lower)) {
       return { isMilestone: true, reason: 'diary_caught', signature: `ev:${lower.slice(0, 64)}` };
     }
     if (/assalt|acidente/.test(lower)) {
@@ -352,6 +353,7 @@ export function generateLocalDiaryEntry(ctx: LocalDiaryContext): {
 } {
   const { pet, timeOfDay, weather, lastArtwork, lastDiscovery, messCount, existingEntries } = ctx;
   const { oa } = getGenderSuffixes(pet.gender);
+  const pa = getPlayerAddressMeta(pet.playerName, pet.playerGender);
   const mem = readPhraseMemory();
   const recentTitles = existingEntries.slice(0, 12).map((e) => e.title);
   const recentContents = existingEntries.slice(0, 8).map((e) => e.content);
@@ -668,11 +670,11 @@ export function generateLocalDiaryEntry(ctx: LocalDiaryContext): {
     closingPool.push(
       {
         id: 'cl_high_1',
-        text: 'No fundo, saber que posso contar com você deixa qualquer dia muito mais leve.',
+        text: `No fundo, saber que posso contar ${pa.withPlayer} deixa qualquer dia muito mais leve.`,
       },
       {
         id: 'cl_high_2',
-        text: 'Se você um dia ler isso aqui... obrigad' + oa + ' por cuidar tão bem de mim.',
+        text: `Se você um dia ler isso aqui, ${pa.name}... obrigad${oa} por cuidar tão bem de mim.`,
       },
       {
         id: 'cl_high_3',
@@ -687,7 +689,7 @@ export function generateLocalDiaryEntry(ctx: LocalDiaryContext): {
       },
       {
         id: 'cl_mid_2',
-        text: 'Gosto quando você passa por aqui e presta atenção no que eu tô sentindo.',
+        text: `Gosto quando ${pa.hasCustomName ? `${pa.article} ${pa.name} passa` : 'você passa'} por aqui e presta atenção no que eu tô sentindo.`,
       },
       {
         id: 'cl_mid_3',
@@ -698,7 +700,7 @@ export function generateLocalDiaryEntry(ctx: LocalDiaryContext): {
     closingPool.push(
       {
         id: 'cl_low_1',
-        text: 'Tô precisando de mais carinho, conversa e presença de verdade por aqui.',
+        text: `Tô precisando de mais carinho, conversa e presença ${pa.fromPlayer} por aqui.`,
       },
       {
         id: 'cl_low_2',

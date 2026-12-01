@@ -310,6 +310,7 @@ export const ParkResidentModal: React.FC<ParkResidentModalProps> = ({
     seq: number;
   } | null>(null);
   const [socialTone, setSocialTone] = useState<CityResidentSocialTone>('talk');
+  const [justPacifiedInSession, setJustPacifiedInSession] = useState<boolean>(false);
   const [speechBubble, setSpeechBubble] = useState<string | null>(null);
   const [feedbackBanner, setFeedbackBanner] = useState<{
     text: string;
@@ -338,6 +339,7 @@ export const ParkResidentModal: React.FC<ParkResidentModalProps> = ({
       sessionIdRef.current = '';
       setShowFullSheet(presentation === 'full');
       setHasInteractedInSession(false);
+      setJustPacifiedInSession(false);
       setDialogueExchange(null);
       setSpeechBubble(null);
       setFeedbackBanner(null);
@@ -350,6 +352,7 @@ export const ParkResidentModal: React.FC<ParkResidentModalProps> = ({
     );
     setShowFullSheet(presentation === 'full');
     setHasInteractedInSession(false);
+    setJustPacifiedInSession(false);
     setDialogueExchange(null);
     setSocialTone('talk');
     setSpeechBubble(null);
@@ -598,6 +601,9 @@ export const ParkResidentModal: React.FC<ParkResidentModalProps> = ({
   const handleSocialClick = (actionId: CityResidentSocialActionId) => {
     const res = onSocialAction(resident.id, actionId);
     setHasInteractedInSession(true);
+    if (actionId === 'talk_apologize' || (res.axisDeltas && res.axisDeltas.hostility < 0)) {
+      setJustPacifiedInSession(true);
+    }
     setSpeechBubble(res.speechLine);
     setDialogueExchange((prev) => ({
       playerLine: res.playerLine ?? `Você & ${petName} puxaram conversa...`,
@@ -812,6 +818,33 @@ export const ParkResidentModal: React.FC<ParkResidentModalProps> = ({
                       )}
                     </div>
                   )}
+                  {isMet && (resident.relationship.hostility > 0 || justPacifiedInSession) && (() => {
+                    const calmPct = Math.max(0, Math.min(100, 100 - resident.relationship.hostility));
+                    return (
+                      <div className="pt-1 space-y-0.5">
+                        <div className="flex items-center justify-between gap-2 text-[10px]">
+                          <span className="font-semibold text-amber-900 truncate">
+                            {calmPct >= 100 ? '🕊️ Apaziguando · Clima em paz!' : '🕊️ Apaziguando clima'}
+                          </span>
+                          <span className="font-bold tabular-nums text-[#2B2520] shrink-0">
+                            {calmPct}%
+                          </span>
+                        </div>
+                        <div className="h-1 w-full rounded-full bg-[#E5DDD0] overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-all duration-500 ${
+                              calmPct >= 75
+                                ? 'bg-emerald-500'
+                                : calmPct >= 40
+                                  ? 'bg-amber-500'
+                                  : 'bg-rose-500'
+                            }`}
+                            style={{ width: `${Math.max(4, calmPct)}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
             </div>
@@ -1282,6 +1315,33 @@ export const ParkResidentModal: React.FC<ParkResidentModalProps> = ({
                         style={{ width: isMet ? `${resident.relationship.hostility}%` : '0%' }}
                       />
                     </div>
+                    {isMet && (resident.relationship.hostility > 0 || justPacifiedInSession) && (() => {
+                      const calmPct = Math.max(0, Math.min(100, 100 - resident.relationship.hostility));
+                      return (
+                        <div className="pt-1 space-y-1">
+                          <div className="flex items-center justify-between text-[10.5px]">
+                            <span className="font-semibold text-amber-900">
+                              {calmPct >= 100 ? '🕊️ Apaziguando · Clima em paz!' : '🕊️ Apaziguando clima'}
+                            </span>
+                            <span className="font-bold tabular-nums text-[#2B2520]">
+                              {calmPct}%
+                            </span>
+                          </div>
+                          <div className="h-1.5 w-full rounded-full bg-[#E5DDD0] overflow-hidden">
+                            <div
+                              className={`h-full rounded-full transition-all duration-500 ${
+                                calmPct >= 75
+                                  ? 'bg-emerald-500'
+                                  : calmPct >= 40
+                                    ? 'bg-amber-500'
+                                    : 'bg-rose-500'
+                              }`}
+                              style={{ width: `${Math.max(4, calmPct)}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
 

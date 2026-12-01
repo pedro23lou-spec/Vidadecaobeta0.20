@@ -141,6 +141,8 @@ export interface PetTraits {
 
 export type PetGender = 'masculino' | 'feminino';
 
+export type PlayerGender = 'homem' | 'mulher';
+
 export type InitialTemperament =
   | 'fofinho'
   | 'rabugento'
@@ -456,6 +458,8 @@ export interface PlacedFurniture {
 export interface PetState {
   name: string;
   gender: PetGender;
+  playerName?: string;
+  playerGender?: PlayerGender;
   age?: number;
   initialTemperament: InitialTemperament;
   creatorTraits?: PetCreatorTraitId[];
@@ -486,6 +490,12 @@ export interface PetState {
   affinity: number;
   /** 0..100 residual chat resistance when affinity reaches 0 or after hostile chat */
   chatResistance?: number;
+  /** Timestamp (ms) of the last diary-caught confrontation */
+  lastDiaryCaughtAt?: number;
+  /** Whether the current diary-caught offense can still be forgiven with an apology in chat */
+  diaryApologyEligible?: boolean;
+  /** Timestamp (ms) until which diary apology is blocked after a repeat offense within 30 min */
+  diaryApologyBlockedUntil?: number;
   traits: PetTraits;
   /** Counters of player actions that shape acquired personality traits */
   personalityCounters?: PetPersonalityCounters;

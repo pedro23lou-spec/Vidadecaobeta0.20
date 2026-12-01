@@ -37,6 +37,7 @@ const VALID_TRAITS = [
 
 type TraitKey = (typeof VALID_TRAITS)[number];
 type PetGender = "masculino" | "feminino";
+type PlayerGender = "homem" | "mulher";
 type InitialTemperament = "fofinho" | "rabugento" | "descolado" | "intelectual";
 
 const BODY_SHAPES = ["round", "boxy_robot", "ghost_tail", "chubby"] as const;
@@ -114,6 +115,10 @@ function safeGender(val: unknown): PetGender {
   return val === "feminino" ? "feminino" : "masculino";
 }
 
+function safePlayerGender(val: unknown): PlayerGender {
+  return val === "mulher" ? "mulher" : "homem";
+}
+
 function safeTemperament(val: unknown): InitialTemperament {
   return val === "rabugento" || val === "descolado" || val === "intelectual"
     ? val
@@ -142,6 +147,8 @@ function sanitizeTraits(raw: unknown): Record<TraitKey, number> {
 function buildPersonalityBlock(params: {
   petName: string;
   gender: PetGender;
+  playerName?: string;
+  playerGender?: PlayerGender;
   age?: number;
   initialTemperament: InitialTemperament;
   petTypeLabel?: string;
@@ -154,6 +161,11 @@ function buildPersonalityBlock(params: {
   adultMode?: boolean;
 }): string {
   const { petName, gender, initialTemperament, affinity } = params;
+  const isWoman = params.playerGender === "mulher";
+  const cleanPlayerName = safeStr(params.playerName, 24);
+  const playerArticle = isWoman ? "a" : "o";
+  const playerDe = isWoman ? "da" : "do";
+  const playerPron = isWoman ? "ela" : "ele";
   const hygiene = params.hygiene ?? 85;
   const hunger = params.hunger ?? 75;
   const resistance = Math.max(
@@ -163,8 +175,12 @@ function buildPersonalityBlock(params: {
 
   const genderRule =
     gender === "feminino"
-      ? `Gênero: Feminino. Use SEMPRE concordância gramatical feminina em primeira pessoa para ${petName} (ex: "estou cansada", "sou sua amiga", "fui criada").`
-      : `Gênero: Masculino. Use SEMPRE concordância gramatical masculina em primeira pessoa para ${petName} (ex: "estou cansado", "sou seu amigo", "fui criado").`;
+      ? `Gênero do pet: Feminino. Use SEMPRE concordância gramatical feminina em primeira pessoa para ${petName} (ex: "estou cansada", "sou sua amiga", "fui criada").`
+      : `Gênero do pet: Masculino. Use SEMPRE concordância gramatical masculina em primeira pessoa para ${petName} (ex: "estou cansado", "sou seu amigo", "fui criado").`;
+
+  const playerRule = cleanPlayerName
+    ? `Tutor(a) / Jogador(a): ${cleanPlayerName} (${isWoman ? "Mulher" : "Homem"}). Chame-${playerArticle} pelo nome (${cleanPlayerName}) naturalmente (NUNCA use "humano" ou "oi humano") e use concordância gramatical ${isWoman ? "feminina" : "masculina"} ao falar com ou sobre ${playerPron}.`
+    : `Tutor(a) / Jogador(a): ${isWoman ? "Mulher" : "Homem"}. Use concordância gramatical ${isWoman ? "feminina" : "masculina"} ao falar com ou sobre ${playerPron} e NUNCA use termos genéricos como "oi humano".`;
 
   const stage = affinity >= 66 ? "parceirao" : affinity >= 26 ? "media" : "baixa";
   const tempLabels: Record<InitialTemperament, string> = {
@@ -177,11 +193,11 @@ function buildPersonalityBlock(params: {
   let stageRule = "";
   if (affinity <= 0) {
     if (resistance >= 65) {
-      stageRule = `Estágio RESSENTIDO / HOSTIL (Afinidade 0 · Resistência Alta ${resistance}%): você está profundamente magoado(a), ríspido(a), arisco(a) e na defensiva com o humano. Responda de forma fria, seca ou hostil no início e não perdoe fácil na primeira tentativa.`;
+      stageRule = `Estágio RESSENTIDO / HOSTIL (Afinidade 0 · Resistência Alta ${resistance}%): você está profundamente magoado(a), ríspido(a), arisco(a) e na defensiva com ${cleanPlayerName ? `${playerArticle} ${cleanPlayerName}` : playerPron}. Responda de forma fria, seca ou hostil no início e não perdoe fácil na primeira tentativa.`;
     } else if (resistance >= 30) {
       stageRule = `Estágio RESSENTIDO EM TRANSIÇÃO (Afinidade 0 · Resistência ${resistance}%): você ainda guarda mágoa e desconfiança, mas começou a baixar um pouco a guarda diante da tentativa de conversa.`;
     } else {
-      stageRule = `Estágio RESSENTIDO CEDENDO (Afinidade 0 · Resistência Baixa ${resistance}%): a insistência gentil do humano amoleceu sua resistência; você suspira, aceita recomeçar devagar e deixa o ressentimento para trás.`;
+      stageRule = `Estágio RESSENTIDO CEDENDO (Afinidade 0 · Resistência Baixa ${resistance}%): a insistência gentil ${cleanPlayerName ? `${playerDe} ${cleanPlayerName}` : playerDe + " parceir" + playerArticle} amoleceu sua resistência; você suspira, aceita recomeçar devagar e deixa o ressentimento para trás.`;
     }
   } else if (stage === "baixa") {
     if (initialTemperament === "rabugento") {
@@ -256,6 +272,7 @@ function buildPersonalityBlock(params: {
 
   return [
     genderRule,
+    playerRule,
     ageLine,
     typeLine,
     creatorTraitsLine,
@@ -366,18 +383,132 @@ function classifyChatMessageTone(text: string): ChatMessageTone {
   return "neutral";
 }
 
+type DiaryApologyStatus = "none" | "eligible" | "blocked_repeat";
+
 function computeChatAffinityOutcome(params: {
   affinity: number;
   currentResistance: number;
   tone: ChatMessageTone;
+  isApology?: boolean;
   parsedDelta?: number;
+  diaryApologyStatus?: DiaryApologyStatus;
+  diaryApologyBlockedRemainingMin?: number;
 }): {
   affinityDelta: number;
   nextResistance: number;
   toneNote: string;
+  diaryForgiven?: boolean;
 } {
-  const { affinity, currentResistance, tone, parsedDelta } = params;
+  const {
+    affinity,
+    currentResistance,
+    tone,
+    isApology = false,
+    parsedDelta,
+    diaryApologyStatus = "none",
+    diaryApologyBlockedRemainingMin,
+  } = params;
   const aiDelta = typeof parsedDelta === "number" ? parsedDelta : 2;
+
+  if (diaryApologyStatus === "blocked_repeat") {
+    if (tone === "hostile") {
+      const nextResistance = Math.min(100, Math.max(85, currentResistance + 10));
+      return {
+        affinityDelta: -2,
+        nextResistance,
+        toneNote: "Tom hostil piorou ainda mais após reincidência no diário",
+        diaryForgiven: false,
+      };
+    }
+    if (isApology || tone === "pacify") {
+      const waitSuffix =
+        diaryApologyBlockedRemainingMin && diaryApologyBlockedRemainingMin > 0
+          ? ` (aguarde ${diaryApologyBlockedRemainingMin} min)`
+          : "";
+      return {
+        affinityDelta: 0,
+        nextResistance: Math.max(85, currentResistance),
+        toneNote: `Desculpa recusada — reincidência antes de 30 min${waitSuffix}`,
+        diaryForgiven: false,
+      };
+    }
+    const nextResistance = Math.max(70, currentResistance - (tone === "warm" ? 6 : 2));
+    return {
+      affinityDelta: affinity <= 0 ? 0 : 1,
+      nextResistance,
+      toneNote: "Ainda desconfiado(a) pela reincidência no diário",
+      diaryForgiven: false,
+    };
+  }
+
+  if (diaryApologyStatus === "eligible") {
+    if (tone === "hostile") {
+      return {
+        affinityDelta: -3,
+        nextResistance: Math.min(100, currentResistance + 20),
+        toneNote: "Fala ríspida atrapalhou o pedido de desculpas",
+        diaryForgiven: false,
+      };
+    }
+    if (isApology) {
+      const nextResistance = Math.max(0, currentResistance - 40);
+      if (nextResistance <= 0) {
+        return {
+          affinityDelta: currentResistance >= 30 ? 11 : 10,
+          nextResistance: 0,
+          toneNote: "Perdoou o flagra no diário e recuperou afinidade!",
+          diaryForgiven: true,
+        };
+      }
+      return {
+        affinityDelta: 4,
+        nextResistance,
+        toneNote: "Pedido de desculpa ouvido — continue acalmando",
+        diaryForgiven: false,
+      };
+    }
+    if (tone === "pacify") {
+      const nextResistance = Math.max(0, currentResistance - 30);
+      if (nextResistance <= 0) {
+        return {
+          affinityDelta: 10,
+          nextResistance: 0,
+          toneNote: "Perdoou o flagra no diário e recuperou afinidade!",
+          diaryForgiven: true,
+        };
+      }
+      return {
+        affinityDelta: 3,
+        nextResistance,
+        toneNote: "Clima acalmando aos poucos...",
+        diaryForgiven: false,
+      };
+    }
+    if (tone === "warm") {
+      if (currentResistance <= 25) {
+        return {
+          affinityDelta: 10,
+          nextResistance: 0,
+          toneNote: "Perdoou o flagra no diário e recuperou afinidade!",
+          diaryForgiven: true,
+        };
+      }
+      const nextResistance = Math.max(20, currentResistance - 15);
+      return {
+        affinityDelta: 2,
+        nextResistance,
+        toneNote: "Carinho ajuda, mas um pedido de desculpas resolve melhor",
+        diaryForgiven: false,
+      };
+    }
+    const nextResistance = Math.max(25, currentResistance - 8);
+    return {
+      affinityDelta: affinity <= 0 ? 0 : 1,
+      nextResistance,
+      toneNote: "Ainda espera um pedido de desculpas sincero",
+      diaryForgiven: false,
+    };
+  }
 
   if (affinity <= 0) {
     if (tone === "hostile") {
@@ -1054,6 +1185,8 @@ async function startServer(): Promise<void> {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const petName = safeStr(body.petName, 32, "Pipoca");
     const gender = safeGender(body.gender);
+    const playerName = safeStr(body.playerName, 24);
+    const playerGender = safePlayerGender(body.playerGender);
     const initialTemperament = safeTemperament(body.initialTemperament);
     const mood = safeStr(body.mood, 60, "reflexivo");
     const affinity = clampNum(body.affinity, 0, 100, 50);
@@ -1076,6 +1209,8 @@ async function startServer(): Promise<void> {
     const personalityBlock = buildPersonalityBlock({
       petName,
       gender,
+      playerName,
+      playerGender,
       age,
       initialTemperament,
       petTypeLabel,
@@ -1153,6 +1288,12 @@ async function startServer(): Promise<void> {
 
     const petName = safeStr(body.petName, 32, "Pipoca");
     const gender = safeGender(body.gender);
+    const playerName = safeStr(body.playerName, 24);
+    const playerGender = safePlayerGender(body.playerGender);
+    const isWoman = playerGender === "mulher";
+    const playerLabel = playerName || (isWoman ? "Amiga" : "Amigo");
+    const playerRef = playerName ? `${isWoman ? "a" : "o"} ${playerName}` : isWoman ? "sua tutora" : "seu tutor";
+    const playerPron = isWoman ? "ela" : "ele";
     const initialTemperament = safeTemperament(body.initialTemperament);
     const mood = safeStr(body.mood, 60, "feliz");
     const affinity = clampNum(body.affinity, 0, 100, 50);
@@ -1169,6 +1310,14 @@ async function startServer(): Promise<void> {
     const grumpyActive = Boolean(body.isGrumpy) || affinity < 26 || hygiene < 25 || hunger <= 5;
     const apologyDetected = isApologyMessage(userMessage);
     const chatTone = classifyChatMessageTone(userMessage);
+    const diaryApologyStatus: DiaryApologyStatus =
+      body.diaryApologyStatus === "eligible" || body.diaryApologyStatus === "blocked_repeat"
+        ? body.diaryApologyStatus
+        : "none";
+    const diaryApologyBlockedRemainingMin =
+      typeof body.diaryApologyBlockedRemainingMin === "number"
+        ? Math.max(1, Math.round(body.diaryApologyBlockedRemainingMin))
+        : undefined;
     const weatherLabel = ALLOWED_WEATHER_LABELS[String(body.weather ?? "sunny")] ?? "ensolarado";
     const timeOfDayRaw = String(body.timeOfDay ?? "day");
     const timeOfDayLabel =
@@ -1207,7 +1356,7 @@ async function startServer(): Promise<void> {
       .map((m: unknown) => {
         if (!m || typeof m !== "object") return null;
         const msg = m as { sender?: string; text?: unknown };
-        const sender = msg.sender === "user" ? "Humano" : petName;
+        const sender = msg.sender === "user" ? playerLabel : petName;
         const text = safeStr(msg.text, 220);
         return text ? `${sender}: ${text}` : null;
       })
@@ -1220,6 +1369,8 @@ async function startServer(): Promise<void> {
     const personalityBlock = buildPersonalityBlock({
       petName,
       gender,
+      playerName,
+      playerGender,
       age,
       initialTemperament,
       petTypeLabel,
@@ -1258,14 +1409,18 @@ async function startServer(): Promise<void> {
       acquiredTraits.length > 0
         ? `Traços adquiridos pelas ações do jogador (reflita sutilmente no seu tom): ${acquiredTraits.join(", ")}.`
         : "",
-      `Responda diretamente ao humano em português do Brasil em texto natural (NO MÁXIMO 2 ou 3 frases curtas, sem JSON e sem aspas em volta).`,
+      `Responda diretamente para ${playerRef} em português do Brasil em texto natural (NO MÁXIMO 2 ou 3 frases curtas, sem JSON e sem aspas em volta).`,
       chatTone === "hostile"
-        ? `ATENÇÃO: O humano falou de forma rude ou agressiva. Reaja com firmeza, mágoa ou irritação compatível com seu temperamento e devolva um affinityDelta negativo.`
-        : affinity <= 0 && currentResistance >= 65
-          ? `O humano está tentando falar com você com afinidade zerada e resistência alta (${currentResistance}%). Seja arisco(a)/hostil ou desconfiado(a) primeiro; só dê um mínimo sinal de abertura se ele pedir desculpas ou apaziguar.`
-          : grumpyActive && (apologyDetected || chatTone === "pacify")
-            ? `O humano está tentando apaziguar / pediu desculpas: reconheça o esforço aos poucos e baixe um pouco a guarda conforme sua resistência atual (${currentResistance}%).`
-            : "",
+        ? `ATENÇÃO: ${playerLabel} falou de forma rude ou agressiva. Reaja com firmeza, mágoa ou irritação compatível com seu temperamento e devolva um affinityDelta negativo.`
+        : diaryApologyStatus === "blocked_repeat"
+          ? `CONTEXTO IMPORTANTE DO DIÁRIO: ${playerLabel} tentou mexer no seu diário de novo antes de completar 30 minutos do flagra anterior! Se ${playerPron} pedir desculpa agora, NÃO aceite nem perdoe — diga que quebrou a confiança de novo cedo demais e precisa de um tempo.`
+          : diaryApologyStatus === "eligible" && (apologyDetected || chatTone === "pacify")
+            ? `CONTEXTO IMPORTANTE DO DIÁRIO: Você pegou ${playerRef} olhando seu diário escondido recentemente, mas é a primeira ocorrência. Como ${playerPron} está pedindo desculpas/acalmando (resistência atual ${currentResistance}%), reconheça o arrependimento e vá perdoando conforme a resistência zera.`
+            : affinity <= 0 && currentResistance >= 65
+              ? `${playerLabel} está tentando falar com você com afinidade zerada e resistência alta (${currentResistance}%). Seja arisco(a)/hostil ou desconfiado(a) primeiro; só dê um mínimo sinal de abertura se ${playerPron} pedir desculpas ou apaziguar.`
+              : grumpyActive && (apologyDetected || chatTone === "pacify")
+                ? `${playerLabel} está tentando apaziguar / pediu desculpas: reconheça o esforço aos poucos e baixe um pouco a guarda conforme sua resistência atual (${currentResistance}%).`
+                : "",
       `Status: Fome ${hunger}% | Energia ${energy}% | Higiene ${hygiene}% | Saúde ${health}% | Banheiro ${bathroomUrgency}% | Humor: ${mood} | Clima lá fora: ${weatherLabel} (${timeOfDayLabel})`,
       houseConditionParts.length > 0
         ? `Situação atual percebida: ${houseConditionParts.join("; ")}.`
@@ -1276,7 +1431,7 @@ async function startServer(): Promise<void> {
         ? `Memórias curtas de observação na casa ("um assunto puxa o outro"): ${shortTermMemories.join(" | ")}`
         : "",
       questionedTopic
-        ? `O humano está te questionando sobre sua pesquisa "${questionedTopic}" (${questionedOrigin ? `como você chegou nisso: ${questionedOrigin}; ` : ""}o que aprendeu: ${questionedLearned}). Explique de forma natural como uma observação puxou a outra!`
+        ? `${playerLabel} está te questionando sobre sua pesquisa "${questionedTopic}" (${questionedOrigin ? `como você chegou nisso: ${questionedOrigin}; ` : ""}o que aprendeu: ${questionedLearned}). Explique de forma natural como uma observação puxou a outra!`
         : "",
       recentArtTitles.length > 0 ? `Artes criadas: ${recentArtTitles.join("; ")}` : "",
       recentDiscoveryTitles.length > 0
@@ -1284,7 +1439,7 @@ async function startServer(): Promise<void> {
         : "",
       recentEvents.length > 0 ? `Memórias recentes: ${recentEvents.join(" | ")}` : "",
       historyItems.length > 0 ? `Últimas mensagens:\n${historyItems.join("\n")}` : "",
-      `Humano: ${userMessage}`,
+      `${playerLabel}: ${userMessage}`,
       `Ao final da última linha, adicione apenas a tag discreta [[affinityDelta|traitKey|traitDelta]] com affinityDelta de -5 a 5, traitKey em (curioso, nerd, filosofo, artistico, carinhoso, trabalhador, preguicoso) e traitDelta de 0 a 3.`,
     ]
       .filter(Boolean)
@@ -1313,7 +1468,10 @@ async function startServer(): Promise<void> {
       affinity,
       currentResistance,
       tone: chatTone,
+      isApology: apologyDetected,
       parsedDelta: parsed.affinityDelta,
+      diaryApologyStatus,
+      diaryApologyBlockedRemainingMin,
     });
 
     return res.json({
@@ -1323,6 +1481,7 @@ async function startServer(): Promise<void> {
         affinityDelta: outcome.affinityDelta,
         nextResistance: outcome.nextResistance,
         toneNote: outcome.toneNote,
+        diaryForgiven: outcome.diaryForgiven,
         traitKey: parsed.traitKey ?? "carinhoso",
         traitDelta: parsed.traitDelta ?? 1,
       },
@@ -1333,6 +1492,13 @@ async function startServer(): Promise<void> {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const petName = safeStr(body.petName, 32, "Pipoca");
     const gender = safeGender(body.gender);
+    const playerName = safeStr(body.playerName, 24);
+    const playerGender = safePlayerGender(body.playerGender);
+    const isWoman = playerGender === "mulher";
+    const playerLabel = playerName || (isWoman ? "Amiga" : "Amigo");
+    const playerWith = playerName
+      ? `com ${isWoman ? "a" : "o"} ${playerName}`
+      : `com ${isWoman ? "sua tutora" : "seu tutor"}`;
     const initialTemperament = safeTemperament(body.initialTemperament);
     const affinity = clampNum(body.affinity, 0, 100, 50);
     const currentMemory = safeStr(body.currentMemory, 400);
@@ -1343,7 +1509,7 @@ async function startServer(): Promise<void> {
       .map((m: unknown) => {
         if (!m || typeof m !== "object") return null;
         const msg = m as { sender?: string; text?: unknown };
-        const sender = msg.sender === "user" ? "Humano" : petName;
+        const sender = msg.sender === "user" ? playerLabel : petName;
         const text = safeStr(msg.text, 220);
         return text ? `${sender}: ${text}` : null;
       })
@@ -1356,12 +1522,14 @@ async function startServer(): Promise<void> {
     const personalityBlock = buildPersonalityBlock({
       petName,
       gender,
+      playerName,
+      playerGender,
       initialTemperament,
       affinity,
     });
 
     const prompt = [
-      `Atualize o resumo de memória de longo prazo do virtual pet ${petName} com o humano.`,
+      `Atualize o resumo de memória de longo prazo do virtual pet ${petName} ${playerWith}.`,
       personalityBlock,
       currentMemory ? `Memória anterior: ${currentMemory}` : "Memória anterior: (vazia)",
       recentMessages.length > 0 ? `Conversa recente:\n${recentMessages.join("\n")}` : "",

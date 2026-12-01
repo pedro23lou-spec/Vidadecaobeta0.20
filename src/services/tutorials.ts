@@ -76,7 +76,7 @@ export const TUTORIAL_TOPICS: TutorialTopic[] = [
       'Sobe com carinho, elogios, refeições, cuidados com a casa, ligações atendidas e conversas no chat.',
       'Cai com negligência prolongada ou vacilos no Diário Secreto (recusa -3, flagra -15).',
       'Se zerar (0), o pet reage de forma hostil no Chat com IA, mas conversar com calma reduz a resistência e recupera 10 a 20 pontos.',
-      'Após um flagra ou tranca do diário, dê espaço (janela de 30 min nos clipes) e use carinho e conversa para conquistar o perdão.',
+      'Após um flagra no diário, pedir desculpa no chat recupera 10 a 15 pts na 1ª vez; reincidir antes de 30 min bloqueia o perdão.',
     ],
     guideSections: [
       {
@@ -89,7 +89,7 @@ export const TUTORIAL_TOPICS: TutorialTopic[] = [
       },
       {
         heading: 'Perdão e Janela de 30 Minutos',
-        text: 'Depois de ser pego mexendo no Diário Secreto, o pet fica emburrado e desconfiado por um tempo, e tentativas falhas com clipe bloqueiam o cadeado por 30 minutos. Cuide bem do pet e converse com empatia para restaurar a confiança.',
+        text: 'Ao ser pego lendo o Diário Secreto (-15 Afinidade), pedir desculpa no chat permite acalmar a barrinha de Apaziguando e recuperar cerca de 10 a 15 pontos na primeira ocorrência. Se for pego novamente em menos de 30 minutos, o pedido de desculpa não funciona até passar 30 minutos desde o flagra anterior.',
       },
     ],
   },

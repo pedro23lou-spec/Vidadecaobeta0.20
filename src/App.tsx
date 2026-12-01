@@ -222,6 +222,7 @@ import type {
   PetState,
   PetTraits,
   PlacedFurniture,
+  PlayerGender,
   QueuedActionItem,
   QueuedActionKind,
   QuickGigId,
@@ -294,6 +295,7 @@ import {
   buildLocalChatReply,
   chatWithPet,
   collaborativePaintArtwork,
+  type DiaryApologyStatus,
   discoverPetKnowledge,
   isAiOfflineMode,
   setAiOfflineMode,
@@ -330,6 +332,7 @@ import {
   getFreeWillRefusalLine,
   getGenderMeta,
   getLocalPetLine,
+  getPlayerAddressMeta,
   sanitizePersonalityCounters,
   type FreeWillActivity,
 } from './services/petPersonality';
@@ -460,6 +463,7 @@ import {
   type PetApproachTone,
 } from './world/petBrain';
 import {
+  RAIN_SOUND_STORAGE_KEY,
   SOUND_VOLUME_STORAGE_KEY,
   soundFx,
   type SoundVolumeLevel,
@@ -808,12 +812,43 @@ const PHONE_CALL_POOL: ReadonlyArray<Omit<ActivePhoneCall, 'id'>> = [
   },
 ];
 
+const DIARY_APOLOGY_WINDOW_MS = 30 * 60 * 1000;
+
+function getPetDiaryApologyMeta(
+  pet: PetState,
+  nowMs = Date.now()
+): {
+  status: DiaryApologyStatus;
+  blockedUntil?: number;
+  blockedRemainingMin?: number;
+} {
+  if (pet.diaryApologyBlockedUntil && pet.diaryApologyBlockedUntil > nowMs) {
+    return {
+      status: 'blocked_repeat',
+      blockedUntil: pet.diaryApologyBlockedUntil,
+      blockedRemainingMin: Math.max(
+        1,
+        Math.ceil((pet.diaryApologyBlockedUntil - nowMs) / 60000)
+      ),
+    };
+  }
+  if (pet.diaryApologyBlockedUntil && nowMs >= pet.diaryApologyBlockedUntil) {
+    return { status: 'eligible' };
+  }
+  if (pet.diaryApologyEligible) {
+    return { status: 'eligible' };
+  }
+  return { status: 'none' };
+}
+
 function createDefaultPet(
   overrides?: Partial<
     Pick<
       PetState,
       | 'name'
       | 'gender'
+      | 'playerName'
+      | 'playerGender'
       | 'age'
       | 'initialTemperament'
       | 'creatorTraits'
@@ -825,9 +860,15 @@ function createDefaultPet(
     >
   >
 ): PetState {
+  const cleanPlayerName =
+    typeof overrides?.playerName === 'string' && overrides.playerName.trim().length > 0
+      ? overrides.playerName.trim().slice(0, 24)
+      : undefined;
   return {
     name: overrides?.name ?? 'Pipoca',
     gender: overrides?.gender ?? 'masculino',
+    playerName: cleanPlayerName,
+    playerGender: overrides?.playerGender ?? 'homem',
     age: overrides?.age ?? 2,
     initialTemperament: overrides?.initialTemperament ?? 'fofinho',
     creatorTraits: overrides?.creatorTraits ? [...overrides.creatorTraits] : [],
@@ -850,6 +891,9 @@ function createDefaultPet(
     boredom: 22,
     affinity: 52,
     chatResistance: 0,
+    lastDiaryCaughtAt: undefined,
+    diaryApologyEligible: false,
+    diaryApologyBlockedUntil: undefined,
     bathroomUrgency: 12,
     traits: overrides?.traits ? { ...overrides.traits } : { ...DEFAULT_TRAITS },
     personalityCounters: { ...DEFAULT_PERSONALITY_COUNTERS },
@@ -878,7 +922,11 @@ function createDefaultPet(
     stateTimer: 1.5,
     targetFurnitureId: null,
     path: [],
-    bubbleText: overrides?.bubbleText ?? 'Oi! Que bom te ver aqui!',
+    bubbleText:
+      overrides?.bubbleText ??
+      (cleanPlayerName
+        ? `Oi, ${cleanPlayerName}! Que bom te ver aqui!`
+        : 'Oi! Que bom te ver aqui!'),
     bubbleKind: 'speech',
     bubbleTimer: 3.8,
     isLookingAtScreen: false,
@@ -1119,6 +1167,13 @@ function loadStoredPet(): PetState {
     const gender: PetGender =
       parsed.gender === 'feminino' ? 'feminino' : 'masculino';
 
+    const playerName =
+      typeof parsed.playerName === 'string' && parsed.playerName.trim().length > 0
+        ? parsed.playerName.trim().slice(0, 24)
+        : undefined;
+    const playerGender: PlayerGender =
+      parsed.playerGender === 'mulher' ? 'mulher' : 'homem';
+
     const initialTemperament: InitialTemperament =
       parsed.initialTemperament === 'rabugento' ||
       parsed.initialTemperament === 'descolado' ||
@@ -1170,6 +1225,8 @@ function loadStoredPet(): PetState {
           ? parsed.name.trim().slice(0, 24)
           : fallback.name,
       gender,
+      playerName,
+      playerGender,
       age,
       initialTemperament,
       creatorTraits,
@@ -1216,6 +1273,16 @@ function loadStoredPet(): PetState {
           : typeof parsed.affinity === 'number' && parsed.affinity <= 0
             ? 100
             : 0,
+      lastDiaryCaughtAt:
+        typeof parsed.lastDiaryCaughtAt === 'number' && Number.isFinite(parsed.lastDiaryCaughtAt)
+          ? parsed.lastDiaryCaughtAt
+          : undefined,
+      diaryApologyEligible: Boolean(parsed.diaryApologyEligible),
+      diaryApologyBlockedUntil:
+        typeof parsed.diaryApologyBlockedUntil === 'number' &&
+        Number.isFinite(parsed.diaryApologyBlockedUntil)
+          ? parsed.diaryApologyBlockedUntil
+          : undefined,
       bathroomUrgency:
         typeof parsed.bathroomUrgency === 'number'
           ? Math.max(0, Math.min(100, parsed.bathroomUrgency))
@@ -2216,6 +2283,8 @@ export default function App() {
   const [hudStats, setHudStats] = useState({
     name: petRef.current.name,
     gender: petRef.current.gender,
+    playerName: petRef.current.playerName ?? '',
+    playerGender: petRef.current.playerGender ?? ('homem' as PlayerGender),
     age: petRef.current.age ?? 2,
     initialTemperament: petRef.current.initialTemperament,
     petTypeLabel: petRef.current.petTypeLabel,
@@ -2227,6 +2296,9 @@ export default function App() {
     health: petRef.current.health,
     inspiration: petRef.current.inspiration,
     affinity: petRef.current.affinity,
+    chatResistance: petRef.current.chatResistance ?? 0,
+    diaryApologyStatus: getPetDiaryApologyMeta(petRef.current).status,
+    diaryApologyBlockedUntil: getPetDiaryApologyMeta(petRef.current).blockedUntil,
     bathroomUrgency: petRef.current.bathroomUrgency ?? 12,
     traits: petRef.current.traits,
     personalityCounters: sanitizePersonalityCounters(petRef.current.personalityCounters),
@@ -3062,6 +3134,9 @@ export default function App() {
   petRadialMenuRef.current = petRadialMenu;
   const [volumeLevel, setVolumeLevel] = useState<SoundVolumeLevel>(() => soundFx.getVolumeLevel());
   const [isMuted, setIsMuted] = useState(() => soundFx.isMuted());
+  const [rainSoundEnabled, setRainSoundEnabled] = useState<boolean>(() =>
+    soundFx.isRainSoundEnabled()
+  );
   const [apiErrorBanner, setApiErrorBanner] = useState<string | null>(null);
   const [socialBattery, setSocialBattery] = useState<SocialBatteryState>(() =>
     readSocialBattery()
@@ -4660,6 +4735,8 @@ export default function App() {
       setHudStats({
         name: pet.name,
         gender: pet.gender,
+        playerName: pet.playerName ?? '',
+        playerGender: pet.playerGender ?? 'homem',
         age: pet.age ?? 2,
         initialTemperament: pet.initialTemperament,
         petTypeLabel: pet.petTypeLabel,
@@ -4671,6 +4748,9 @@ export default function App() {
         health: pet.health,
         inspiration: pet.inspiration,
         affinity: pet.affinity,
+        chatResistance: pet.chatResistance ?? 0,
+        diaryApologyStatus: getPetDiaryApologyMeta(pet, now).status,
+        diaryApologyBlockedUntil: getPetDiaryApologyMeta(pet, now).blockedUntil,
         bathroomUrgency: pet.bathroomUrgency ?? 12,
         traits: { ...pet.traits },
         personalityCounters: sanitizePersonalityCounters(pet.personalityCounters),
@@ -4729,10 +4809,11 @@ export default function App() {
           }
         }, 650);
       } else if (summaryLines.length > 0 && pet.state !== 'WORKING') {
+        const pa = getPlayerAddressMeta(pet.playerName, pet.playerGender);
         addFloatingNotice(
           pet.x,
           pet.y - 36,
-          `Bem-vind${gm.suffixAO} de volta!`,
+          `${pa.bemVindo} de volta${pa.hasCustomName ? `, ${pa.name}` : ''}!`,
           '#059669'
         );
       }
@@ -4750,6 +4831,7 @@ export default function App() {
   // Real-time lighting clock sync + natural weather progression + utility bills + offline sync on mount
   useEffect(() => {
     soundFx.setTimeOfDay(timeOfDayRef.current);
+    soundFx.setWeather(weatherRef.current);
     const syncClock = () => {
       const now = new Date();
       const nextTod = getTimeOfDayFromClock(now);
@@ -4834,6 +4916,7 @@ export default function App() {
   }, [addFloatingNotice, spawnParticleBurst]);
 
   useEffect(() => {
+    soundFx.setWeather(weather);
     if (weather === 'rainy') {
       waterPlotsFromRain();
     }
@@ -5366,7 +5449,8 @@ export default function App() {
       lastHudBubbleRef.current = pet.bubbleText;
       triggerHudBubble(pet.bubbleText, 'speech');
       pet.pendingDiaryEntry = true;
-      pushPetMemory(pet, `Fiz uma pintura em parceria com o humano: "${data.title}"!`);
+      const paPaint = getPlayerAddressMeta(pet.playerName, pet.playerGender);
+      pushPetMemory(pet, `Fiz uma pintura em parceria ${paPaint.withPlayer}: "${data.title}"!`);
 
       addFloatingNotice(
         pet.x,
@@ -5810,7 +5894,8 @@ export default function App() {
           );
         }
         pet.pendingDiaryEntry = true;
-        pushPetMemory(pet, `Pesquisei sobre "${resolvedTopic}" no PC por sugestão do humano!`);
+        const paDisc = getPlayerAddressMeta(pet.playerName, pet.playerGender);
+        pushPetMemory(pet, `Pesquisei sobre "${resolvedTopic}" no PC por sugestão ${paDisc.fromPlayer}!`);
         pet.activeComputerActivity = null;
         pet.state = 'CALLING_PLAYER';
         pet.stateTimer = 4.6;
@@ -5932,6 +6017,8 @@ export default function App() {
         const res = await writePetDiary({
           petName: petSnapshot.name,
           gender: petSnapshot.gender,
+          playerName: petSnapshot.playerName,
+          playerGender: petSnapshot.playerGender,
           age: petSnapshot.age,
           initialTemperament: petSnapshot.initialTemperament,
           petTypeLabel: petSnapshot.petTypeLabel,
@@ -6010,6 +6097,7 @@ export default function App() {
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') {
         saveOnExit();
+        soundFx.setWeather(weatherRef.current);
       } else if (document.visibilityState === 'visible') {
         soundFx.resumeIfUnlocked();
         syncOfflineProgress('visibility');
@@ -6034,6 +6122,8 @@ export default function App() {
         const res = await summarizePetMemory({
           petName: pet.name,
           gender: pet.gender,
+          playerName: pet.playerName,
+          playerGender: pet.playerGender,
           initialTemperament: pet.initialTemperament,
           affinity: pet.affinity,
           currentMemory: pet.longTermMemory,
@@ -6198,10 +6288,17 @@ export default function App() {
           gender: pet.gender,
         });
 
+        if (pet.diaryApologyBlockedUntil && now >= pet.diaryApologyBlockedUntil) {
+          pet.diaryApologyBlockedUntil = undefined;
+          pet.diaryApologyEligible = true;
+        }
+        const diaryApologyMeta = getPetDiaryApologyMeta(pet, now);
+
         let replyText = '';
         let replyAffinityDelta = 2;
         let replyNextResistance = pet.chatResistance ?? (pet.affinity <= 0 ? 100 : 0);
         let replyToneNote: string | undefined;
+        let replyDiaryForgiven = false;
         let replyTraitKey: TraitKey | undefined;
         let replyTraitDelta = 0;
 
@@ -6210,12 +6307,16 @@ export default function App() {
             message: text,
             petName: pet.name,
             gender: pet.gender,
+            playerName: pet.playerName,
+            playerGender: pet.playerGender,
             age: pet.age,
             initialTemperament: pet.initialTemperament,
             petTypeLabel: pet.petTypeLabel,
             creatorTraits: pet.creatorTraits,
             affinity: pet.affinity,
             chatResistance: replyNextResistance,
+            diaryApologyStatus: diaryApologyMeta.status,
+            diaryApologyBlockedRemainingMin: diaryApologyMeta.blockedRemainingMin,
             hunger: pet.hunger,
             energy: pet.energy,
             hygiene: pet.hygiene ?? 100,
@@ -6227,6 +6328,7 @@ export default function App() {
           replyAffinityDelta = localChat.affinityDelta;
           replyNextResistance = localChat.nextResistance;
           replyToneNote = localChat.toneNote;
+          replyDiaryForgiven = Boolean(localChat.diaryForgiven);
           replyTraitKey = localChat.traitKey;
           replyTraitDelta = localChat.traitDelta;
         } else {
@@ -6234,6 +6336,8 @@ export default function App() {
             message: text,
             petName: pet.name,
             gender: pet.gender,
+            playerName: pet.playerName,
+            playerGender: pet.playerGender,
             age: pet.age,
             initialTemperament: pet.initialTemperament,
             petTypeLabel: pet.petTypeLabel,
@@ -6241,6 +6345,8 @@ export default function App() {
             mood,
             affinity: pet.affinity,
             chatResistance: replyNextResistance,
+            diaryApologyStatus: diaryApologyMeta.status,
+            diaryApologyBlockedRemainingMin: diaryApologyMeta.blockedRemainingMin,
             hunger: pet.hunger,
             energy: pet.energy,
             hygiene: pet.hygiene ?? 100,
@@ -6310,6 +6416,7 @@ export default function App() {
               ? Math.max(0, Math.min(100, res.data.nextResistance))
               : replyNextResistance;
           replyToneNote = res.data.toneNote;
+          replyDiaryForgiven = Boolean(res.data.diaryForgiven);
           replyTraitKey = res.data.traitKey;
           replyTraitDelta = res.data.traitDelta ?? 0;
         }
@@ -6327,9 +6434,10 @@ export default function App() {
             pet.grumpyTimer = Math.max(pet.grumpyTimer ?? 0, 20);
           }
         } else if (replyAffinityDelta > 0) {
-          // Direct chat pacification & conversation carries real relationship impact,
-          // including gradual 10-20 pt recovery once zero-affinity resistance breaks down.
-          if (prevAff <= 0 || (replyNextResistance <= 30 && prevAff < 22)) {
+          if (diaryApologyMeta.status === 'eligible' || replyDiaryForgiven) {
+            pet.affinity = Number(Math.min(100, prevAff + replyAffinityDelta).toFixed(2));
+            affDelta = Number((pet.affinity - prevAff).toFixed(2));
+          } else if (prevAff <= 0 || (replyNextResistance <= 30 && prevAff < 22)) {
             const directGain = Math.min(20 - prevAff, replyAffinityDelta);
             const appliedGain = Math.max(0.5, directGain > 0 ? directGain : Math.min(4, replyAffinityDelta));
             pet.affinity = Number(Math.min(100, prevAff + appliedGain).toFixed(2));
@@ -6337,6 +6445,15 @@ export default function App() {
           } else {
             affDelta = applyAffinityGain(pet, replyAffinityDelta);
           }
+        }
+
+        const paChatMem = getPlayerAddressMeta(pet.playerName, pet.playerGender);
+        if (replyDiaryForgiven) {
+          pet.diaryApologyEligible = false;
+          pet.diaryApologyBlockedUntil = undefined;
+          pet.grumpyTimer = 0;
+          pet.happyEyesTimer = Math.max(pet.happyEyesTimer ?? 0, 4);
+          pushPetMemory(pet, `Perdoei ${paChatMem.nameWithArticle} após o pedido de desculpas pelo diário.`);
         }
 
         const petMsg: ChatMessage = {
@@ -6384,14 +6501,19 @@ export default function App() {
             '#DC2626'
           );
         }
+        const updatedApologyMeta = getPetDiaryApologyMeta(pet, Date.now());
         setHudStats((prev) => ({
           ...prev,
           affinity: pet.affinity,
+          chatResistance: pet.chatResistance ?? 0,
+          diaryApologyStatus: updatedApologyMeta.status,
+          diaryApologyBlockedUntil: updatedApologyMeta.blockedUntil,
+          grumpyTimer: pet.grumpyTimer,
           personalityCounters: sanitizePersonalityCounters(pet.personalityCounters),
         }));
         persistPetSnapshot(pet);
         pet.pendingDiaryEntry = true;
-        pushPetMemory(pet, `Conversei com o humano sobre: "${text.slice(0, 50)}"`);
+        pushPetMemory(pet, `Conversei ${paChatMem.withPlayer} sobre: "${text.slice(0, 50)}"`);
 
         pet.bubbleText =
           replyText.length > 72 ? `${replyText.slice(0, 69)}...` : replyText;
@@ -7256,6 +7378,20 @@ export default function App() {
 
           const penalty = 15;
           const nextAffinity = Math.max(0, Number((p.affinity - penalty).toFixed(2)));
+          const prevCaughtAt = p.lastDiaryCaughtAt ?? 0;
+          const isRepeatWithin30Min =
+            prevCaughtAt > 0 && nowMs - prevCaughtAt < DIARY_APOLOGY_WINDOW_MS;
+          p.lastDiaryCaughtAt = nowMs;
+          if (isRepeatWithin30Min) {
+            p.diaryApologyEligible = false;
+            p.diaryApologyBlockedUntil = nowMs + DIARY_APOLOGY_WINDOW_MS;
+            p.chatResistance = Math.max(p.chatResistance ?? 0, 90);
+          } else {
+            p.diaryApologyEligible = true;
+            p.diaryApologyBlockedUntil = undefined;
+            p.chatResistance = Math.max(p.chatResistance ?? 0, 60);
+          }
+
           p.affinity = nextAffinity;
           p.vx = 0;
           p.vy = 0;
@@ -7269,7 +7405,9 @@ export default function App() {
           p.isLookingAtScreen = true;
           p.pendingDiaryEntry = true;
 
-          const reactLine = 'Não acredito que você fez isso!! Mexer no meu diário escondido?!';
+          const reactLine = isRepeatWithin30Min
+            ? 'De novo no meu diário?! Sem chances de desculpa dessa vez!'
+            : 'Não acredito que você fez isso!! Mexer no meu diário escondido?!';
           p.bubbleText = reactLine;
           p.bubbleKind = 'speech';
           p.bubbleTimer = 4.6;
@@ -7278,10 +7416,19 @@ export default function App() {
           setDiarySneakInfo(null);
           setDiaryModal((prev) => ({ ...prev, open: false, phase: 'choice' }));
           soundFx.playCaught();
-          addFloatingNotice(p.x, p.y - 34, `🚨 FLAGRA! -${penalty} Afinidade`, '#DC2626');
+          addFloatingNotice(
+            p.x,
+            p.y - 34,
+            isRepeatWithin30Min
+              ? `🚨 REINCIDÊNCIA! -${penalty} Afinidade (desculpas bloqueadas por 30 min)`
+              : `🚨 FLAGRA! -${penalty} Afinidade`,
+            '#DC2626'
+          );
+          const paDiaryCaught = getPlayerAddressMeta(p.playerName, p.playerGender);
+          const gmDiaryCaught = getGenderMeta(p.gender);
           pushPetMemory(
             p,
-            'Peguei o humano lendo meu diário escondido! Fiquei muito chateado e emburrado (-15 Afinidade).'
+            `Peguei ${paDiaryCaught.nameWithArticle} lendo meu diário escondido! Fiquei muito chatead${gmDiaryCaught.suffixAO} e emburrad${gmDiaryCaught.suffixAO} (-15 Afinidade).`
           );
           recordPetMemoryFact({
             category: 'scolding',
@@ -7289,9 +7436,13 @@ export default function App() {
             tags: ['diário', 'bronca'],
           });
           setDiaryCaughtLoss(penalty);
+          const nextApologyMeta = getPetDiaryApologyMeta(p, nowMs);
           setHudStats((prev) => ({
             ...prev,
             affinity: nextAffinity,
+            chatResistance: p.chatResistance ?? 0,
+            diaryApologyStatus: nextApologyMeta.status,
+            diaryApologyBlockedUntil: nextApologyMeta.blockedUntil,
             grumpyTimer: p.grumpyTimer,
             mood: describePetMood(p),
           }));
@@ -7445,6 +7596,8 @@ export default function App() {
         setHudStats({
           name: p.name,
           gender: p.gender,
+          playerName: p.playerName ?? '',
+          playerGender: p.playerGender ?? 'homem',
           age: p.age ?? 2,
           initialTemperament: p.initialTemperament,
           petTypeLabel: p.petTypeLabel,
@@ -7456,6 +7609,9 @@ export default function App() {
           health: p.health,
           inspiration: p.inspiration,
           affinity: p.affinity,
+          chatResistance: p.chatResistance ?? 0,
+          diaryApologyStatus: getPetDiaryApologyMeta(p, nowMs).status,
+          diaryApologyBlockedUntil: getPetDiaryApologyMeta(p, nowMs).blockedUntil,
           bathroomUrgency: p.bathroomUrgency ?? 12,
           traits: { ...p.traits },
           personalityCounters: sanitizePersonalityCounters(p.personalityCounters),
@@ -7993,7 +8149,8 @@ export default function App() {
       pet.bubbleTimer = 3.0;
       lastSpokenBubbleRef.current = pet.bubbleText;
       pet.pendingDiaryEntry = true;
-      pushPetMemory(pet, 'Recebi muito carinho do meu humano!');
+      const paPetMem = getPlayerAddressMeta(pet.playerName, pet.playerGender);
+      pushPetMemory(pet, `Recebi muito carinho ${paPetMem.fromPlayer}!`);
       addFloatingNotice(pet.x, pet.y - 34, `+${affGain} Afinidade · +4 Diversão`, '#EC4899');
       completeWish('pet_affection');
       setHudStats((prev) => ({
@@ -8063,18 +8220,22 @@ export default function App() {
       incrementPersonalityCounter(pet, 'affectionAndCare', 1);
       pet.happyEyesTimer = 2.2;
       pet.isLookingAtScreen = true;
+      const paPraise = getPlayerAddressMeta(pet.playerName, pet.playerGender);
       pet.bubbleText =
         pet.initialTemperament === 'rabugento'
-          ? `Tsc... tá bom, até que você manda bem, parceir${gm.suffixAO}!`
+          ? `Tsc... tá bom, até que você manda bem, ${paPraise.partner}!`
           : pet.initialTemperament === 'intelectual'
             ? 'Seu incentivo eleva minha produtividade. Muito obrigado!'
-            : 'Sério?! Você é incrível! Obrigado!';
+            : `Sério${paPraise.hasCustomName ? `, ${paPraise.name}` : ''}? Você é incrível! Obrigado!`;
       pet.bubbleKind = 'speech';
       pet.bubbleTimer = 3.4;
       lastSpokenBubbleRef.current = pet.bubbleText;
       spawnParticleBurst(pet.x, pet.y - 16, 'star', 6);
       soundFx.playCheer();
-      pushPetMemory(pet, 'Meu humano me elogiou e me deu bastante atenção!');
+      pushPetMemory(
+        pet,
+        `${paPraise.hasCustomName ? `${paPraise.article === 'a' ? 'A' : 'O'} ${paPraise.name}` : paPraise.isWoman ? 'Minha dona' : 'Meu dono'} me elogiou e me deu bastante atenção!`
+      );
       addFloatingNotice(pet.x, pet.y - 34, `+${actualGain} Afinidade · +6 Diversão`, '#D97706');
     }
     completeWish('praise_pet');
@@ -10107,7 +10268,8 @@ export default function App() {
       pet.bubbleTimer = 4.0;
       triggerHudBubble(refusedText, 'speech');
       addFloatingNotice(pet.x, pet.y - 34, '-3 Afinidade (Diário recusado)', '#DC2626');
-      pushPetMemory(pet, 'Recusei mostrar meu diário quando o humano pediu.');
+      const paDiaryRefused = getPlayerAddressMeta(pet.playerName, pet.playerGender);
+      pushPetMemory(pet, `Recusei mostrar meu diário quando ${paDiaryRefused.nameWithArticle} pediu.`);
       soundFx.playStartle();
       setHudStats((prev) => ({ ...prev, affinity: nextAffinity }));
       persistPetSnapshot(pet);
@@ -16740,6 +16902,8 @@ export default function App() {
     const freshPet = createDefaultPet({
       name: payload.name,
       gender: payload.gender,
+      playerName: payload.playerName,
+      playerGender: payload.playerGender,
       age: payload.age,
       initialTemperament: payload.initialTemperament,
       creatorTraits: payload.creatorTraits,
@@ -16950,6 +17114,8 @@ export default function App() {
     setHudStats({
       name: freshPet.name,
       gender: freshPet.gender,
+      playerName: freshPet.playerName ?? '',
+      playerGender: freshPet.playerGender ?? 'homem',
       age: freshPet.age ?? 2,
       initialTemperament: freshPet.initialTemperament,
       petTypeLabel: freshPet.petTypeLabel,
@@ -16961,6 +17127,9 @@ export default function App() {
       health: freshPet.health,
       inspiration: freshPet.inspiration,
       affinity: freshPet.affinity,
+      chatResistance: freshPet.chatResistance ?? 0,
+      diaryApologyStatus: 'none',
+      diaryApologyBlockedUntil: undefined,
       bathroomUrgency: freshPet.bathroomUrgency ?? 12,
       traits: { ...freshPet.traits },
       personalityCounters: { ...DEFAULT_PERSONALITY_COUNTERS },
@@ -17267,9 +17436,10 @@ export default function App() {
           pet.bubbleTimer = 4.2;
           lastSpokenBubbleRef.current = pet.bubbleText;
           pet.pendingDiaryEntry = true;
+          const paSusCatch1 = getPlayerAddressMeta(pet.playerName, pet.playerGender);
           pushPetMemory(
             pet,
-            'O humano me flagrou vendo coisas suspeitas no computador e eu fechei tudo rápido!'
+            `${paSusCatch1.hasCustomName ? `${paSusCatch1.article === 'a' ? 'A' : 'O'} ${paSusCatch1.name}` : paSusCatch1.isWoman ? 'Minha dona' : 'Meu dono'} me flagrou vendo coisas suspeitas no computador e eu fechei tudo rápido!`
           );
           addFloatingNotice(pet.x, pet.y - 36, 'Flagra no PC!', '#DC2626');
           return;
@@ -17339,9 +17509,10 @@ export default function App() {
           pet.bubbleTimer = 4.2;
           lastSpokenBubbleRef.current = pet.bubbleText;
           pet.pendingDiaryEntry = true;
+          const paSusCatch2 = getPlayerAddressMeta(pet.playerName, pet.playerGender);
           pushPetMemory(
             pet,
-            'O humano me flagrou vendo coisas suspeitas no computador e eu fechei tudo rápido!'
+            `${paSusCatch2.hasCustomName ? `${paSusCatch2.article === 'a' ? 'A' : 'O'} ${paSusCatch2.name}` : paSusCatch2.isWoman ? 'Minha dona' : 'Meu dono'} me flagrou vendo coisas suspeitas no computador e eu fechei tudo rápido!`
           );
           addFloatingNotice(pet.x, pet.y - 36, 'Flagra no PC!', '#DC2626');
           return;
@@ -17704,6 +17875,18 @@ export default function App() {
     persistPetSnapshot(petRef.current);
   };
 
+  const handleChangePlayerProfile = (newPlayerName: string, newPlayerGender: PlayerGender) => {
+    const cleanedName = newPlayerName.trim().slice(0, 24);
+    petRef.current.playerName = cleanedName || undefined;
+    petRef.current.playerGender = newPlayerGender;
+    setHudStats((prev) => ({
+      ...prev,
+      playerName: cleanedName,
+      playerGender: newPlayerGender,
+    }));
+    persistPetSnapshot(petRef.current);
+  };
+
   const handleChangePetAge = (newAge: number) => {
     const cleanAge = Number.isFinite(newAge) ? Math.max(1, Math.round(newAge)) : 2;
     petRef.current.age = cleanAge;
@@ -17722,6 +17905,12 @@ export default function App() {
     soundFx.setVolumeLevel(level);
     setVolumeLevel(soundFx.getVolumeLevel());
     setIsMuted(soundFx.isMuted());
+  };
+
+  const handleToggleRainSound = () => {
+    const nextEnabled = !soundFx.isRainSoundEnabled();
+    soundFx.setRainSoundEnabled(nextEnabled);
+    setRainSoundEnabled(soundFx.isRainSoundEnabled());
   };
 
   const handleToggleAiOfflineMode = useCallback(() => {
@@ -17793,6 +17982,7 @@ export default function App() {
       AUTONOMOUS_AI_STORAGE_KEY,
       AUTO_PAINT_STORAGE_KEY,
       SOUND_VOLUME_STORAGE_KEY,
+      RAIN_SOUND_STORAGE_KEY,
       QUICK_GIG_CHARGES_STORAGE_KEY,
       QUICK_GIG_HOURLY_CAP_STORAGE_KEY,
       HAPPINESS_DECAY_STORAGE_KEY,
@@ -17880,6 +18070,7 @@ export default function App() {
           AUTONOMOUS_AI_STORAGE_KEY,
           AUTO_PAINT_STORAGE_KEY,
           SOUND_VOLUME_STORAGE_KEY,
+          RAIN_SOUND_STORAGE_KEY,
           QUICK_GIG_CHARGES_STORAGE_KEY,
           QUICK_GIG_HOURLY_CAP_STORAGE_KEY,
           HAPPINESS_DECAY_STORAGE_KEY,
@@ -18225,6 +18416,10 @@ export default function App() {
           setVolumeLevel(soundFx.getVolumeLevel());
           setIsMuted(soundFx.isMuted());
         }
+        const rainRaw = localStorage.getItem(RAIN_SOUND_STORAGE_KEY);
+        const restoredRain = rainRaw !== '0' && rainRaw !== 'false';
+        soundFx.setRainSoundEnabled(restoredRain);
+        setRainSoundEnabled(soundFx.isRainSoundEnabled());
 
         const restoredTutorials = loadDismissedTutorials();
         dismissedTutorialsRef.current = restoredTutorials;
@@ -18234,6 +18429,8 @@ export default function App() {
         setHudStats({
           name: restoredPet.name,
           gender: restoredPet.gender,
+          playerName: restoredPet.playerName ?? '',
+          playerGender: restoredPet.playerGender ?? 'homem',
           age: restoredPet.age ?? 2,
           initialTemperament: restoredPet.initialTemperament,
           petTypeLabel: restoredPet.petTypeLabel,
@@ -18245,6 +18442,9 @@ export default function App() {
           health: restoredPet.health,
           inspiration: restoredPet.inspiration,
           affinity: restoredPet.affinity,
+          chatResistance: restoredPet.chatResistance ?? 0,
+          diaryApologyStatus: getPetDiaryApologyMeta(restoredPet).status,
+          diaryApologyBlockedUntil: getPetDiaryApologyMeta(restoredPet).blockedUntil,
           bathroomUrgency: restoredPet.bathroomUrgency ?? 12,
           traits: { ...restoredPet.traits },
           personalityCounters: sanitizePersonalityCounters(restoredPet.personalityCounters),
@@ -19515,6 +19715,9 @@ export default function App() {
         <TopHud
           petName={hudStats.name}
           onChangePetName={handleChangePetName}
+          playerName={hudStats.playerName}
+          playerGender={hudStats.playerGender}
+          onChangePlayerProfile={handleChangePlayerProfile}
           coins={coins}
           timeOfDay={timeOfDay}
           weather={weather}
@@ -19531,6 +19734,8 @@ export default function App() {
           onToggleMute={handleToggleMute}
           volumeLevel={volumeLevel}
           onChangeVolumeLevel={handleChangeVolumeLevel}
+          rainSoundEnabled={rainSoundEnabled}
+          onToggleRainSound={handleToggleRainSound}
           onExportSave={handleExportSave}
           onImportSave={handleImportSave}
           adultMode={adultMode}
@@ -20073,6 +20278,10 @@ export default function App() {
         unlockedAccessories={unlockedAccessories}
         onSelectAccessory={handleEquipAccessory}
         hideFloatingLauncher
+        chatResistance={hudStats.chatResistance}
+        diaryApologyStatus={hudStats.diaryApologyStatus}
+        diaryApologyBlockedUntil={hudStats.diaryApologyBlockedUntil}
+        isGrumpy={hudStats.grumpyTimer > 0}
       />
 
       {activeScene === 'home' && !chatOpen && screenApproach && (() => {
@@ -20573,6 +20782,8 @@ export default function App() {
       <CompanionCreatorModal
         isOpen={creatorState.open}
         canCancel={creatorState.canCancel}
+        initialPlayerName={hudStats.playerName}
+        initialPlayerGender={hudStats.playerGender}
         onCancel={() => setCreatorState((prev) => ({ ...prev, open: false }))}
         socialBattery={socialBattery.energy}
         socialBatteryNextRechargeMs={socialBattery.nextRechargeMs}

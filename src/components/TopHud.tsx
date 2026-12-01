@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronRight,
   Clock,
+  CloudRain,
   Coins,
   Crosshair,
   Download,
@@ -27,8 +28,9 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import type { TimeOfDay, WeatherType } from '../types/game';
+import type { PlayerGender, TimeOfDay, WeatherType } from '../types/game';
 import type { SoundVolumeLevel } from '../world/soundFx';
+import { PLAYER_GENDER_OPTIONS } from '../services/petPersonality';
 import { GeminiApiKeyPanel } from './GeminiApiKeyPanel';
 import { useMenuOpenGuard } from '../hooks/useMenuOpenGuard';
 import { computeEarlyAbandonPayout, formatShiftRemaining } from './WorkGateModal';
@@ -47,6 +49,9 @@ export interface TopHudQueueItem {
 interface TopHudProps {
   petName: string;
   onChangePetName: (newName: string) => void;
+  playerName?: string;
+  playerGender?: PlayerGender;
+  onChangePlayerProfile?: (playerName: string, playerGender: PlayerGender) => void;
   coins: number;
   timeOfDay: TimeOfDay;
   weather: WeatherType;
@@ -63,6 +68,8 @@ interface TopHudProps {
   onToggleMute: () => void;
   volumeLevel: SoundVolumeLevel;
   onChangeVolumeLevel: (level: SoundVolumeLevel) => void;
+  rainSoundEnabled?: boolean;
+  onToggleRainSound?: () => void;
   onExportSave: () => void;
   onImportSave: (jsonText: string) => { ok: boolean; message: string };
   adultMode?: boolean;
@@ -126,6 +133,9 @@ function getCoherentWeatherMeta(
 export const TopHud: React.FC<TopHudProps> = ({
   petName,
   onChangePetName,
+  playerName = '',
+  playerGender = 'homem',
+  onChangePlayerProfile,
   coins,
   timeOfDay,
   weather,
@@ -142,6 +152,8 @@ export const TopHud: React.FC<TopHudProps> = ({
   onToggleMute,
   volumeLevel,
   onChangeVolumeLevel,
+  rainSoundEnabled = true,
+  onToggleRainSound,
   onExportSave,
   onImportSave,
   adultMode = false,
@@ -185,6 +197,8 @@ export const TopHud: React.FC<TopHudProps> = ({
   const [tutorialResetFeedback, setTutorialResetFeedback] = useState<string | null>(null);
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
   const [draftName, setDraftName] = useState(petName);
+  const [draftPlayerName, setDraftPlayerName] = useState(playerName);
+  const [draftPlayerGender, setDraftPlayerGender] = useState<PlayerGender>(playerGender);
   const [saveFeedback, setSaveFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   const clockWrapRef = useRef<HTMLDivElement>(null);
@@ -205,6 +219,11 @@ export const TopHud: React.FC<TopHudProps> = ({
   useEffect(() => {
     setDraftName(petName);
   }, [petName]);
+
+  useEffect(() => {
+    setDraftPlayerName(playerName);
+    setDraftPlayerGender(playerGender);
+  }, [playerName, playerGender]);
 
   useEffect(() => {
     if (!isWorking) {
@@ -256,6 +275,17 @@ export const TopHud: React.FC<TopHudProps> = ({
       onChangePetName(cleaned);
     } else {
       setDraftName(petName);
+    }
+  };
+
+  const handleSavePlayerProfile = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onChangePlayerProfile) return;
+    const cleaned = draftPlayerName.trim().slice(0, 24);
+    if (cleaned.length > 0) {
+      onChangePlayerProfile(cleaned, draftPlayerGender);
+    } else {
+      setDraftPlayerName(playerName);
     }
   };
 
@@ -1061,6 +1091,65 @@ export const TopHud: React.FC<TopHudProps> = ({
                 </div>
               </form>
 
+              {/* Player Identity: Name & Eu sou (Homem / Mulher) */}
+              {onChangePlayerProfile && (
+                <form onSubmit={handleSavePlayerProfile} className="space-y-2 pt-2 border-t border-[#E5DDD0]">
+                  <label className="block font-bold text-[#2B2520]" htmlFor="settings-player-name">
+                    Seu Nome & Tratamento
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      id="settings-player-name"
+                      type="text"
+                      value={draftPlayerName}
+                      maxLength={24}
+                      placeholder="Digite seu nome..."
+                      onChange={(e) => setDraftPlayerName(e.target.value)}
+                      className="flex-1 min-w-0 bg-white border border-[#DFD5C5] rounded-xl px-3 py-2 text-base text-[#2B2520] focus:outline-none focus:border-amber-600"
+                    />
+                    <button
+                      type="submit"
+                      className="inline-flex items-center gap-1 px-3 py-2.5 rounded-xl bg-[#2B2520] text-[#FAF7F2] font-semibold hover:bg-[#3E352E] cursor-pointer shrink-0"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                      <span>Salvar</span>
+                    </button>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-[#5C5044]">Eu sou:</span>
+                    <div className="grid grid-cols-2 gap-1.5 w-44" role="radiogroup" aria-label="Eu sou">
+                      {PLAYER_GENDER_OPTIONS.map((opt) => {
+                        const active = draftPlayerGender === opt.value;
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            role="radio"
+                            aria-checked={active}
+                            onClick={() => {
+                              setDraftPlayerGender(opt.value);
+                              const cleaned = draftPlayerName.trim().slice(0, 24);
+                              if (cleaned.length > 0) {
+                                onChangePlayerProfile(cleaned, opt.value);
+                              } else {
+                                onChangePlayerProfile(playerName, opt.value);
+                              }
+                            }}
+                            className={`px-2.5 py-1.5 rounded-xl font-semibold border transition-colors cursor-pointer ${
+                              active
+                                ? 'bg-[#2B2520] text-[#FAF7F2] border-[#2B2520]'
+                                : 'bg-white text-[#2B2520] border-[#DFD5C5] hover:bg-[#EFE8DC]'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </form>
+              )}
+
               {/* Volume Control: Mudo / Baixo / Médio / Alto */}
               <div className="space-y-2 pt-2 border-t border-[#E5DDD0]">
                 <div className="flex items-center justify-between">
@@ -1113,6 +1202,40 @@ export const TopHud: React.FC<TopHudProps> = ({
                   })}
                 </div>
               </div>
+
+              {/* Soft Rain Ambient Sound Control */}
+              {onToggleRainSound && (
+                <div className="pt-2 border-t border-[#E5DDD0] flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="font-bold text-[#2B2520] inline-flex items-center gap-1.5">
+                      <CloudRain className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+                      <span>Som de Chuva Suave</span>
+                    </p>
+                    <p className="text-[11px] text-[#6C6054] leading-snug">
+                      {!rainSoundEnabled
+                        ? 'Desativado: o som ambiente de chuva não tocará durante tempestades.'
+                        : volumeLevel === 'mute'
+                          ? 'Habilitado, mas silenciado porque o volume está no Mudo.'
+                          : weather === 'rainy'
+                            ? 'Tocando suavemente agora com o clima chuvoso.'
+                            : 'Habilitado: toca em tom calmo e discreto sempre que chover.'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={rainSoundEnabled}
+                    onClick={onToggleRainSound}
+                    className={`px-3 py-1.5 rounded-xl font-bold border transition-colors cursor-pointer shrink-0 ${
+                      rainSoundEnabled
+                        ? 'bg-sky-700 text-white border-sky-800'
+                        : 'bg-white text-[#4A4036] border-[#DFD5C5] hover:bg-[#EFE8DC]'
+                    }`}
+                  >
+                    {rainSoundEnabled ? 'Ativado' : 'Desativado'}
+                  </button>
+                </div>
+              )}
 
               {/* Weather, Camera & Gallery */}
               <div className="grid grid-cols-3 gap-2 pt-2 border-t border-[#E5DDD0]">

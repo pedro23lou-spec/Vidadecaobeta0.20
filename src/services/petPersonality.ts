@@ -9,6 +9,7 @@ import type {
   PetSkills,
   PetState,
   PetTraits,
+  PlayerGender,
 } from '../types/game';
 
 export const GENDER_OPTIONS: Array<{
@@ -17,6 +18,14 @@ export const GENDER_OPTIONS: Array<{
 }> = [
   { value: 'masculino', label: 'Masculino' },
   { value: 'feminino', label: 'Feminino' },
+];
+
+export const PLAYER_GENDER_OPTIONS: Array<{
+  value: PlayerGender;
+  label: string;
+}> = [
+  { value: 'homem', label: 'Homem' },
+  { value: 'mulher', label: 'Mulher' },
 ];
 
 export function getGenderLabel(gender: PetGender): string {
@@ -455,8 +464,69 @@ export function getTemperamentLabel(temp: InitialTemperament): string {
   return TEMPERAMENT_OPTIONS.find((t) => t.value === temp)?.label ?? 'Fofinho & Carinhoso';
 }
 
+export interface PlayerAddressMeta {
+  name: string;
+  hasCustomName: boolean;
+  isWoman: boolean;
+  genderLabel: 'Mulher' | 'Homem';
+  article: 'a' | 'o';
+  de: 'da' | 'do';
+  pra: 'pra' | 'pro';
+  ao: 'a' | 'o';
+  nameWithArticle: string;
+  fromPlayer: string;
+  toPlayer: string;
+  withPlayer: string;
+  partner: 'parceira' | 'parceiro';
+  amigao: 'amigona' | 'amigão';
+  dono: 'dona' | 'dono';
+  chefe: 'chefa' | 'chefe';
+  folgado: 'folgada' | 'folgado';
+  ocupado: 'ocupada' | 'ocupado';
+  bemVindo: 'Bem-vinda' | 'Bem-vindo';
+  bemVindoLower: 'bem-vinda' | 'bem-vindo';
+  eleEla: 'ela' | 'ele';
+}
+
+export function getPlayerAddressMeta(
+  playerName?: string,
+  playerGender?: PlayerGender
+): PlayerAddressMeta {
+  const isWoman = playerGender === 'mulher';
+  const cleaned = typeof playerName === 'string' ? playerName.trim().slice(0, 24) : '';
+  const hasCustomName = cleaned.length > 0;
+  const name = hasCustomName ? cleaned : isWoman ? 'Amiga' : 'Amigo';
+  const article: 'a' | 'o' = isWoman ? 'a' : 'o';
+  const de: 'da' | 'do' = isWoman ? 'da' : 'do';
+  return {
+    name,
+    hasCustomName,
+    isWoman,
+    genderLabel: isWoman ? 'Mulher' : 'Homem',
+    article,
+    de,
+    pra: isWoman ? 'pra' : 'pro',
+    ao: isWoman ? 'a' : 'o',
+    nameWithArticle: hasCustomName ? `${article} ${name}` : isWoman ? 'minha dona' : 'meu dono',
+    fromPlayer: hasCustomName ? `${de} ${name}` : isWoman ? 'da minha dona' : 'do meu dono',
+    toPlayer: hasCustomName ? `para ${article} ${name}` : 'para você',
+    withPlayer: hasCustomName ? `com ${article} ${name}` : 'com você',
+    partner: isWoman ? 'parceira' : 'parceiro',
+    amigao: isWoman ? 'amigona' : 'amigão',
+    dono: isWoman ? 'dona' : 'dono',
+    chefe: isWoman ? 'chefa' : 'chefe',
+    folgado: isWoman ? 'folgada' : 'folgado',
+    ocupado: isWoman ? 'ocupada' : 'ocupado',
+    bemVindo: isWoman ? 'Bem-vinda' : 'Bem-vindo',
+    bemVindoLower: isWoman ? 'bem-vinda' : 'bem-vindo',
+    eleEla: isWoman ? 'ela' : 'ele',
+  };
+}
+
 export function describePersonalityContext(pet: {
   gender: PetGender;
+  playerName?: string;
+  playerGender?: PlayerGender;
   initialTemperament: InitialTemperament;
   affinity: number;
   hunger: number;
@@ -472,6 +542,7 @@ export function describePersonalityContext(pet: {
   const stage = getEvolutionStage(pet.affinity);
   const stageLabel = getEvolutionLabel(pet.affinity, pet.initialTemperament, pet.gender);
   const gm = getGenderMeta(pet.gender);
+  const pa = getPlayerAddressMeta(pet.playerName, pet.playerGender);
   const isDirty = pet.hygiene < 25;
   const isStarving = pet.hunger <= 5;
   const isNeglected = pet.grumpyTimer > 0 || isDirty || isStarving;
@@ -489,7 +560,7 @@ export function describePersonalityContext(pet: {
     }
   } else if (stage === 'media') {
     if (pet.initialTemperament === 'rabugento') {
-      baseDesc = `Afinidade MÉDIA (26-65): está baixando a guarda aos poucos; mistura o jeito ranzinza com respeito genuíno pelo humano.`;
+      baseDesc = `Afinidade MÉDIA (26-65): está baixando a guarda aos poucos; mistura o jeito ranzinza com respeito genuíno por ${pa.nameWithArticle}.`;
     } else if (pet.initialTemperament === 'fofinho') {
       baseDesc = `Afinidade MÉDIA (26-65): carinhos${gm.suffixAO}, gentil e começando a se abrir com confiança.`;
     } else if (pet.initialTemperament === 'descolado') {
@@ -501,11 +572,11 @@ export function describePersonalityContext(pet: {
     if (pet.initialTemperament === 'rabugento') {
       baseDesc = `Afinidade ALTA (66-100 · ${gm.partnerTitle}): mesmo tendo começado rabugento, você amoleceu pela convivência e virou um(a) ${gm.partnerTitle.toLowerCase()}! Mantenha seu humor direto e rabugentinho de fachada, mas SEM grosseria gratuita e mostrando lealdade e carinho.`;
     } else if (pet.initialTemperament === 'fofinho') {
-      baseDesc = `Afinidade ALTA (66-100 · ${gm.partnerTitle}): super devotad${gm.suffixAO}, caloros${gm.suffixAO} e inseparável do humano.`;
+      baseDesc = `Afinidade ALTA (66-100 · ${gm.partnerTitle}): super devotad${gm.suffixAO}, caloros${gm.suffixAO} e inseparável ${pa.fromPlayer}.`;
     } else if (pet.initialTemperament === 'descolado') {
       baseDesc = `Afinidade ALTA (66-100 · ${gm.partnerTitle}): melhor parceir${gm.suffixAO} de resenha, leal, engraçad${gm.suffixAO} e super à vontade.`;
     } else {
-      baseDesc = `Afinidade ALTA (66-100 · ${gm.partnerTitle}): cúmplice intelectual, sábio e profundamente leal ao humano.`;
+      baseDesc = `Afinidade ALTA (66-100 · ${gm.partnerTitle}): cúmplice intelectual, sábio e profundamente leal a ${pa.nameWithArticle}.`;
     }
   }
 
@@ -544,7 +615,14 @@ function pickNonRepeatingLocalLine(key: string, options: string[]): string {
 export function getLocalPetLine(
   pet: Pick<
     PetState,
-    'gender' | 'initialTemperament' | 'affinity' | 'grumpyTimer' | 'hygiene' | 'creatorTraits'
+    | 'gender'
+    | 'playerName'
+    | 'playerGender'
+    | 'initialTemperament'
+    | 'affinity'
+    | 'grumpyTimer'
+    | 'hygiene'
+    | 'creatorTraits'
   >,
   kind:
     | 'grumpy_pet'
@@ -557,6 +635,8 @@ export function getLocalPetLine(
   adultMode = false
 ): string {
   const gm = getGenderMeta(pet.gender);
+  const pa = getPlayerAddressMeta(pet.playerName, pet.playerGender);
+  const callName = pa.hasCustomName ? pa.name : pa.partner;
   const stage = getEvolutionStage(pet.affinity);
   const temp = pet.initialTemperament;
   const traits = pet.creatorTraits ?? [];
@@ -566,7 +646,7 @@ export function getLocalPetLine(
     if (traits.includes('zoeiro')) {
       return pickNonRepeatingLocalLine(`${key}:zoeiro`, [
         `Aí sim, respeito máximo! Mais um carinho e eu já peço biscoito.`,
-        `Hehe, mandou bem nesse cafuné, humana/humano de responsa!`,
+        `Hehe, mandou bem nesse cafuné, ${callName} de responsa!`,
       ]);
     }
     if (traits.includes('sonolento')) {
@@ -578,7 +658,7 @@ export function getLocalPetLine(
     if (traits.includes('sortudo')) {
       return pickNonRepeatingLocalLine(`${key}:sortudo`, [
         `Hoje o dia tá com cara de sorte grande, ainda mais com esse carinho!`,
-        `Sinto que hoje só vem coisa boa pela frente!`,
+        `Sinto que hoje só vem coisa boa pela frente, ${callName}!`,
       ]);
     }
   }
@@ -628,17 +708,17 @@ export function getLocalPetLine(
       return pickNonRepeatingLocalLine(key, [
         `Credo, tô precisando de um banho urgente no chuveiro!`,
         `Tô quase criando vida própria de sujeira aqui! Bora pro banho?`,
-        `A situação aqui tá crítica, chefe... libera um chuveiro aí!`,
+        `A situação aqui tá crítica, ${pa.hasCustomName ? pa.name : pa.chefe}... libera um chuveiro aí!`,
       ]);
     }
     if (temp === 'intelectual') {
       return pickNonRepeatingLocalLine(key, [
         `Meus níveis de higiene estão críticos. Um banho no banheiro seria ideal.`,
-        `Tecnicamente, já passei do ponto de precisar de sabonete e água morna.`,
+        `Tecnicamente, ${pa.name}, já passei do ponto de precisar de sabonete e água morna.`,
       ]);
     }
     return pickNonRepeatingLocalLine(key, [
-      `Tô sujinh${gm.suffixAO}... posso tomar um banho quentinho no banheiro?`,
+      `Tô sujinh${gm.suffixAO}... posso tomar um banho quentinho no banheiro, ${pa.name}?`,
       `Ai, tô precisando de bastante espuma no banheiro agora...`,
       `Quero ficar cheiros${gm.suffixAO} de novo! Me leva pro banho?`,
     ]);
@@ -648,14 +728,14 @@ export function getLocalPetLine(
     if (temp === 'rabugento') {
       return pickNonRepeatingLocalLine(key, [
         `Tira a mão! Não tô com paciência hoje!`,
-        `Sem gracinha agora, tô de mau humor!`,
+        `Sem gracinha agora, ${pa.name}, tô de mau humor!`,
         `Hmph! Hoje não tô no clima pra cafuné!`,
       ]);
     }
     if (temp === 'intelectual') {
       return pickNonRepeatingLocalLine(key, [
         `Prefiro manter espaço pessoal no momento.`,
-        `Agora não é um momento propício para contato físico.`,
+        `Agora não é um momento propício para contato físico, ${pa.name}.`,
       ]);
     }
     if (temp === 'descolado') {
@@ -673,30 +753,30 @@ export function getLocalPetLine(
   if (kind === 'happy_pet') {
     if (temp === 'rabugento' && stage === 'parceirao') {
       return pickNonRepeatingLocalLine(key, [
-        `Tsc... até que seu cafuné é bom, parceir${gm.suffixAO}.`,
-        `Não espalha, mas eu tava precisando desse carinho, parceir${gm.suffixAO}.`,
+        `Tsc... até que seu cafuné é bom, ${pa.partner}.`,
+        `Não espalha, mas eu tava precisando desse carinho, ${pa.hasCustomName ? pa.name : pa.partner}.`,
       ]);
     }
     if (temp === 'rabugento') {
       return pickNonRepeatingLocalLine(key, [
         `Hmph... tá, confesso que isso foi bom.`,
-        `Tsc... até que você sabe fazer cafuné direito.`,
+        `Tsc... até que você sabe fazer cafuné direito, ${pa.name}.`,
       ]);
     }
     if (temp === 'descolado') {
       return pickNonRepeatingLocalLine(key, [
-        `Aí sim! Cafuné de respeito!`,
-        `Mandou bem demais nesse carinho aí!`,
+        `Aí sim, ${pa.name}! Cafuné de respeito!`,
+        `Mandou bem demais nesse carinho aí, ${pa.partner}!`,
       ]);
     }
     if (temp === 'intelectual') {
       return pickNonRepeatingLocalLine(key, [
-        `Estimulação tátil aprovada. Obrigado!`,
+        `Estimulação tátil aprovada. Obrigado, ${pa.name}!`,
         `Afeto registrado com sucesso. Muito agradável.`,
       ]);
     }
     return pickNonRepeatingLocalLine(key, [
-      `Prrr... adoro seu carinho!`,
+      `Prrr... adoro seu carinho, ${pa.name}!`,
       `Que gostoso! Faz mais um pouquinho depois!`,
       `Meu coração até esquenta com esse cafuné!`,
     ]);
@@ -712,7 +792,7 @@ export function getLocalPetLine(
     }
     if (temp === 'descolado') {
       return pickNonRepeatingLocalLine(key, [
-        `Ô chefe, bateu uma larica braba aqui!`,
+        `Ô ${pa.hasCustomName ? pa.name : pa.chefe}, bateu uma larica braba aqui!`,
         `Tô precisando forrar o estômago urgente! Tem rango aí?`,
         `Minha barriga tá tocando tambor já... solta um lanche!`,
       ]);
@@ -720,12 +800,12 @@ export function getLocalPetLine(
     if (temp === 'intelectual') {
       return pickNonRepeatingLocalLine(key, [
         `Alerta: reserva calórica criticamente baixa.`,
-        `Meus indicadores de glicemia pedem uma refeição em breve.`,
+        `Meus indicadores de glicemia pedem uma refeição em breve, ${pa.name}.`,
       ]);
     }
     return pickNonRepeatingLocalLine(key, [
       `Meu estômago tá roncando alto... um lanchinho, por favor?`,
-      `Tô com tanta fominha... o que temos de gostoso pra comer?`,
+      `Tô com tanta fominha, ${pa.name}... o que temos de gostoso pra comer?`,
       `Bateu uma fome enorme agora! Vamos comer alguma coisa?`,
     ]);
   }
@@ -755,31 +835,31 @@ export function getLocalPetLine(
     }
     if (temp === 'rabugento' && stage === 'parceirao') {
       return pickNonRepeatingLocalLine(key, [
-        `Finalmente apareceu, hein parceir${gm.suffixAO}! Tava de olho aqui.`,
-        `Até que enfim voltou, parceir${gm.suffixAO}! Já tava estranhando o silêncio.`,
+        `Finalmente apareceu, hein ${pa.hasCustomName ? pa.name : pa.partner}! Tava de olho aqui.`,
+        `Até que enfim voltou, ${pa.partner}! Já tava estranhando o silêncio.`,
       ]);
     }
     if (temp === 'rabugento') {
       return pickNonRepeatingLocalLine(key, [
-        `Hmph... até que enfim lembrou que eu existo.`,
+        `Hmph... até que enfim lembrou que eu existo, ${pa.name}.`,
         `Olha só quem deu as caras depois de tanto tempo...`,
       ]);
     }
     if (temp === 'descolado') {
       return pickNonRepeatingLocalLine(key, [
-        `E aí! Achou que eu tinha fugido? Tô na área!`,
+        `E aí, ${pa.name}! Achou que eu tinha fugido? Tô na área!`,
         `Olha quem voltou! Tava quase fazendo festa sozinho aqui!`,
       ]);
     }
     if (temp === 'intelectual') {
       return pickNonRepeatingLocalLine(key, [
-        `Que bom que retornou. Estive observando o ambiente.`,
-        `Bem-vindo de volta. Mantive a casa em observação durante sua ausência.`,
+        `Que bom que retornou, ${pa.name}. Estive observando o ambiente.`,
+        `${pa.bemVindo} de volta, ${pa.name}. Mantive a casa em observação durante sua ausência.`,
       ]);
     }
     return pickNonRepeatingLocalLine(key, [
-      `Que saudade!! Que bom que você voltou!`,
-      `Você voltou!! Tava te esperando todo esse tempo!`,
+      `Que saudade, ${pa.name}!! Que bom que você voltou!`,
+      `Você voltou, ${pa.name}!! Tava te esperando todo esse tempo!`,
     ]);
   }
 
@@ -824,14 +904,15 @@ export type FreeWillActivity =
   | 'clean_fixture';
 
 export function getFreeWillRefusalLine(
-  pet: Pick<PetState, 'gender' | 'initialTemperament' | 'affinity'>,
+  pet: Pick<PetState, 'gender' | 'playerName' | 'playerGender' | 'initialTemperament' | 'affinity'>,
   activity: FreeWillActivity,
   adultMode = false
 ): string {
   const gm = getGenderMeta(pet.gender);
+  const pa = getPlayerAddressMeta(pet.playerName, pet.playerGender);
   const temp = pet.initialTemperament;
   const aff = pet.affinity;
-  const partner = pet.gender === 'feminino' ? 'parceira' : 'parceiro';
+  const partner = pa.hasCustomName ? pa.name : pa.partner;
   const thanks = pet.gender === 'feminino' ? 'obrigada' : 'obrigado';
 
   if (adultMode && aff < 35) {

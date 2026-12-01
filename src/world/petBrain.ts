@@ -22,6 +22,7 @@ import {
   getEvolutionStage,
   getGenderMeta,
   getLocalPetLine,
+  getPlayerAddressMeta,
 } from '../services/petPersonality';
 import { buildChainedSpontaneousThought } from '../services/curiosityMemory';
 import { composeLocalSmartSpeech, resolveLocalSpeechCategory } from '../services/petMemoryEngine';
@@ -98,16 +99,16 @@ export function startPetAffectionWalk(
   pet.path = findPath(pet, goal, houseTier);
   pet.state = 'WALKING_TO_OBJECT';
   pet.isLookingAtScreen = true;
-  const gm = getGenderMeta(pet.gender);
+  const pa = getPlayerAddressMeta(pet.playerName, pet.playerGender);
   pet.bubbleText =
     reason === 'welcome_back'
       ? getLocalPetLine(pet, 'welcome_back')
-      : `Ei humano... tô meio carente, vem me dar atenção?`;
+      : `Ei ${pa.name}... tô meio carente, vem me dar atenção?`;
   if (reason === 'low_mental' && pet.initialTemperament === 'rabugento') {
     pet.bubbleText =
       getEvolutionStage(pet.affinity) === 'parceirao'
-        ? `Ei parceir${gm.suffixAO}, tô precisando trocar uma ideia...`
-        : 'Ei... não tô pedindo carinho nem nada, mas aparece aí.';
+        ? `Ei ${pa.partner}, tô precisando trocar uma ideia...`
+        : `Ei ${pa.name}... não tô pedindo carinho nem nada, mas aparece aí.`;
   }
   pet.bubbleKind = 'speech';
   pet.bubbleTimer = 4.8;
@@ -2493,6 +2494,7 @@ export function buildContextualConversationLine(
   ctx: PetConversationContext
 ): { text: string; tag: string } {
   const gm = getGenderMeta(pet.gender);
+  const pa = getPlayerAddressMeta(pet.playerName, pet.playerGender);
   const acquired = getAcquiredPersonalityTraits({
     traits: pet.traits,
     skills: pet.skills,
@@ -2517,7 +2519,7 @@ export function buildContextualConversationLine(
 
   // 1. Recent bathroom accident / embarrassment
   if ((pet.embarrassedTimer ?? 0) > 0) {
-    const raw = `Ai... ainda tô super envergonhad${gm.suffixAO} daquele acidente de banheiro agora há pouco 😳. Se a gente limpar tudo e eu tomar um banho, prometo fingir que nunca aconteceu!`;
+    const raw = `Ai, ${pa.name}... ainda tô super envergonhad${gm.suffixAO} daquele acidente de banheiro agora há pouco 😳. Se a gente limpar tudo e eu tomar um banho, prometo fingir que nunca aconteceu!`;
     return { text: raw, tag: 'embarrassed' };
   }
 
@@ -2526,7 +2528,7 @@ export function buildContextualConversationLine(
     const urgencyPct = Math.round(pet.bathroomUrgency ?? 0);
     const raw =
       urgencyPct >= 82
-        ? `Humano, conversa rápida — tô super apertad${gm.suffixAO} pra ir ao banheiro agora! 🚽`
+        ? `${pa.name}, conversa rápida — tô super apertad${gm.suffixAO} pra ir ao banheiro agora! 🚽`
         : `Tô começando a ficar com vontade de usar o vaso sanitário... não esquece de mim, tá?`;
     return { text: raw, tag: 'bathroom' };
   }
@@ -2693,6 +2695,7 @@ export function buildScreenApproachEventLine(
   opts: PetScreenApproachLineOptions
 ): PetScreenApproachLineResult {
   const gm = getGenderMeta(pet.gender);
+  const pa = getPlayerAddressMeta(pet.playerName, pet.playerGender);
   const acquired = getAcquiredPersonalityTraits({
     traits: pet.traits,
     skills: pet.skills,
@@ -2812,7 +2815,7 @@ export function buildScreenApproachEventLine(
           id: 'tok_18_funny_1',
           tone: 'funny',
           adult: true,
-          text: `Tok-tok! Ô vagabundo, largou o jogo aberto pra ir fazer café e me deixou plantad${gm.suffixAO}? Passa a mão aqui!`,
+          text: `Tok-tok! Ô ${pa.folgado}, largou o jogo aberto pra ir fazer café e me deixou plantad${gm.suffixAO}? Passa a mão aqui, ${pa.name}!`,
         },
         {
           id: 'tok_18_serious_1',
@@ -2853,7 +2856,7 @@ export function buildScreenApproachEventLine(
           id: 'tok_phone_18_2',
           tone: 'funny',
           adult: true,
-          text: `Tok-tok! Sumiu que nem fumaça, perdeu ligação (${caller}) e me largou aqui... folgado demais, passa um carinho aí!`,
+          text: `Tok-tok! Sumiu que nem fumaça, perdeu ligação (${caller}) e me largou aqui... ${pa.folgado} demais, passa um carinho aí, ${pa.name}!`,
         }
       );
     }
@@ -2896,13 +2899,13 @@ export function buildScreenApproachEventLine(
           id: 'phone_18_grumpy_1',
           tone: 'grumpy',
           adult: true,
-          text: `Não vai atender essa merda de telefone, não, vagabundo?! Pelo menos me dá atenção então!`,
+          text: `Não vai atender essa merda de telefone, não, ${pa.name}?! Pelo menos me dá atenção então!`,
         },
         {
           id: 'phone_18_funny_1',
           tone: 'funny',
           adult: true,
-          text: `Caralho, meteu o louco em ${caller} sem nem piscar! Já que tá de bobeira, faz um carinho aqui, folgado!`,
+          text: `Caralho, meteu o louco em ${caller} sem nem piscar! Já que tá de bobeira, faz um carinho aqui, ${pa.folgado}!`,
         }
       );
     }
@@ -2963,7 +2966,7 @@ export function buildScreenApproachEventLine(
           id: 'delivery_stuffed_18_funny',
           tone: 'funny',
           adult: true,
-          text: `Porra, vai me explodir de tanto delivery, chefe?! Já tô igual um botijão de gás aqui!`,
+          text: `Porra, vai me explodir de tanto delivery, ${pa.hasCustomName ? pa.name : pa.chefe}?! Já tô igual um botijão de gás aqui!`,
         });
       }
     } else if (cat === 'delivery_excess') {
@@ -3130,8 +3133,8 @@ export function buildScreenApproachEventLine(
           tone: 'funny',
           text:
             pet.hunger >= 85
-              ? `Ô chefe, minha barriga já tá quase estourando (${Math.round(pet.hunger)}%) e você ainda me trazendo ${item}?!`
-              : `Opa! Mais ${item} pro estoque — só cuidado pra não transformar a cozinha num supermercado!`,
+              ? `Ô ${pa.hasCustomName ? pa.name : pa.chefe}, minha barriga já tá quase estourando (${Math.round(pet.hunger)}%) e você ainda me trazendo ${item}?!`
+              : `Opa, ${pa.name}! Mais ${item} pro estoque — só cuidado pra não transformar a cozinha num supermercado!`,
         },
         {
           id: 'food_snack_funny_2',
@@ -3435,7 +3438,7 @@ export function buildScreenApproachEventLine(
       {
         id: 'aff_funny_2',
         tone: 'funny',
-        text: `Ei humano, meu estoque de cafuné zerou faz tempo! Tá cobrando imposto pra falar comigo agora?`,
+        text: `Ei ${pa.name}, meu estoque de cafuné zerou faz tempo! Tá cobrando imposto pra falar comigo agora?`,
       },
       {
         id: 'aff_funny_3',
@@ -3445,7 +3448,7 @@ export function buildScreenApproachEventLine(
       {
         id: 'aff_serious_1',
         tone: 'serious',
-        text: `Ei... já faz uns cinco minutos que você não interage diretamente comigo. Senti falta da sua atenção.`,
+        text: `Ei, ${pa.name}... já faz uns cinco minutos que você não interage diretamente comigo. Senti falta da sua atenção.`,
       },
       {
         id: 'aff_serious_2',
@@ -3470,7 +3473,7 @@ export function buildScreenApproachEventLine(
       {
         id: 'aff_grumpy_3',
         tone: 'grumpy',
-        text: `Tá bem ocupado aí, né? Porque passar aqui pra falar comigo que é bom, nada até agora!`,
+        text: `Tá bem ${pa.ocupado} aí, né ${pa.name}? Porque passar aqui pra falar comigo que é bom, nada até agora!`,
       }
     );
 
@@ -3506,7 +3509,7 @@ export function buildScreenApproachEventLine(
           id: 'aff_18_grumpy_1',
           tone: 'grumpy',
           adult: true,
-          text: `Que saco, cara! Tô aqui me sentindo um zero à esquerda sem um carinho seu! Passa a mão aqui logo!`,
+          text: `Que saco, ${pa.name}! Tô aqui me sentindo um zero à esquerda sem um carinho seu! Passa a mão aqui logo!`,
         },
         {
           id: 'aff_18_grumpy_2',
@@ -3518,7 +3521,7 @@ export function buildScreenApproachEventLine(
           id: 'aff_18_funny_1',
           tone: 'funny',
           adult: true,
-          text: `Ô folgado, tá me devendo carinho faz tempo e ainda finge que não é contigo? Desembucha esse cafuné!`,
+          text: `Ô ${pa.folgado}, tá me devendo carinho faz tempo e ainda finge que não é contigo? Desembucha esse cafuné!`,
         },
         {
           id: 'aff_18_serious_1',

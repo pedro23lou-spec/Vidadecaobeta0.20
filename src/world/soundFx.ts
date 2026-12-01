@@ -1,8 +1,9 @@
-import type { InstrumentFamily, TimeOfDay } from '../types/game';
+import type { InstrumentFamily, TimeOfDay, WeatherType } from '../types/game';
 
 export type SoundVolumeLevel = 'mute' | 'low' | 'medium' | 'high';
 
 export const SOUND_VOLUME_STORAGE_KEY = 'cantinho_sound_volume_v1';
+export const RAIN_SOUND_STORAGE_KEY = 'cantinho_rain_sound_enabled_v1';
 
 const VOLUME_MULTIPLIERS: Record<SoundVolumeLevel, number> = {
   mute: 0,
@@ -22,6 +23,18 @@ function loadStoredVolumeLevel(): SoundVolumeLevel {
     // Ignore storage access errors
   }
   return 'high';
+}
+
+function loadStoredRainSoundEnabled(): boolean {
+  try {
+    if (typeof window === 'undefined') return true;
+    const raw = window.localStorage.getItem(RAIN_SOUND_STORAGE_KEY);
+    if (raw === '0' || raw === 'false') return false;
+    if (raw === '1' || raw === 'true') return true;
+  } catch {
+    // Ignore storage access errors
+  }
+  return true;
 }
 
 interface ChordCycle {
@@ -74,9 +87,18 @@ class CozySoundEngine {
   private muted = this.volumeLevel === 'mute';
   private unlocked = false;
   private timeOfDay: TimeOfDay = 'day';
+  private weather: WeatherType = 'sunny';
+  private rainSoundEnabled = loadStoredRainSoundEnabled();
   private ambientGain: GainNode | null = null;
   private ambientFilter: BiquadFilterNode | null = null;
   private ambientTimerId: number | null = null;
+  private rainSource: AudioBufferSourceNode | null = null;
+  private rainHighpass: BiquadFilterNode | null = null;
+  private rainFilter: BiquadFilterNode | null = null;
+  private rainGain: GainNode | null = null;
+  private rainNoiseBuffer: AudioBuffer | null = null;
+  private rainDropTimerId: number | null = null;
+  private rainStopTimerId: number | null = null;
   private stepIndex = 0;
   private lastNoteIdx = 1;
 
@@ -86,6 +108,27 @@ class CozySoundEngine {
 
   public setTimeOfDay(tod: TimeOfDay): void {
     this.timeOfDay = tod;
+  }
+
+  public setWeather(weather: WeatherType): void {
+    this.weather = weather;
+    this.syncRainAudio();
+  }
+
+  public isRainSoundEnabled(): boolean {
+    return this.rainSoundEnabled;
+  }
+
+  public setRainSoundEnabled(enabled: boolean): void {
+    this.rainSoundEnabled = Boolean(enabled);
+    try {
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem(RAIN_SOUND_STORAGE_KEY, this.rainSoundEnabled ? '1' : '0');
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    this.syncRainAudio();
   }
 
   public setVolumeLevel(level: SoundVolumeLevel): void {
@@ -105,11 +148,15 @@ class CozySoundEngine {
       const target = this.muted ? 0 : 0.42 * this.getVolumeMultiplier();
       this.ambientGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.08);
     }
+    if (this.ctx && this.rainGain && this.shouldPlayRain()) {
+      this.rainGain.gain.setTargetAtTime(0.042 * this.getVolumeMultiplier(), this.ctx.currentTime, 0.12);
+    }
     if (this.muted) {
       this.stopAmbientLoop();
     } else if (this.unlocked) {
       this.startAmbientLoop();
     }
+    this.syncRainAudio();
   }
 
   public getVolumeLevel(): SoundVolumeLevel {
@@ -164,6 +211,7 @@ class CozySoundEngine {
     if (!this.muted) {
       this.startAmbientLoop();
     }
+    this.syncRainAudio();
   }
 
   private getContext(): AudioContext | null {
@@ -283,14 +331,190 @@ class CozySoundEngine {
     this.ambientTimerId = window.setTimeout(this.scheduleAmbientStep, cycle.stepMs);
   };
 
+  private shouldPlayRain(): boolean {
+    return (
+      !this.muted &&
+      this.unlocked &&
+      this.rainSoundEnabled &&
+      this.weather === 'rainy' &&
+      typeof document !== 'undefined' &&
+      document.visibilityState !== 'hidden'
+    );
+  }
+
+  private createSoftRainNoiseBuffer(ctx: AudioContext): AudioBuffer {
+    const durationSec = 4;
+    const length = Math.floor(ctx.sampleRate * durationSec);
+    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+
+    // Warm pink/brown-smoothed rain texture with zero harsh high-frequency hiss
+    let b0 = 0;
+    let b1 = 0;
+    let b2 = 0;
+    let smooth = 0;
+    for (let i = 0; i < length; i++) {
+      const white = Math.random() * 2 - 1;
+      b0 = 0.997 * b0 + white * 0.029;
+      b1 = 0.985 * b1 + white * 0.032;
+      b2 = 0.945 * b2 + white * 0.045;
+      const pink = (b0 + b1 + b2 + white * 0.02) * 0.55;
+      smooth = smooth * 0.62 + pink * 0.38;
+      // Gentle slow rain swell modulation across the 4s loop
+      const swell = 0.92 + 0.08 * Math.sin((2 * Math.PI * i) / length);
+      data[i] = Math.max(-0.9, Math.min(0.9, smooth * swell * 1.4));
+    }
+
+    // Crossfade buffer boundaries (250ms) so the loop is completely seamless
+    const fadeSamples = Math.floor(ctx.sampleRate * 0.25);
+    for (let i = 0; i < fadeSamples; i++) {
+      const t = i / fadeSamples;
+      const endIdx = length - fadeSamples + i;
+      const blended = data[i] * t + data[endIdx] * (1 - t);
+      data[i] = blended;
+      data[endIdx] = blended;
+    }
+
+    return buffer;
+  }
+
+  private scheduleSoftRainDrop = (): void => {
+    this.rainDropTimerId = null;
+    if (!this.shouldPlayRain()) return;
+    const ctx = this.getContext();
+    if (!ctx || !this.rainFilter) return;
+
+    if (ctx.state === 'running') {
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      const baseFreq = 460 + Math.random() * 320;
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(baseFreq, now);
+      osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.18, now + 0.09);
+
+      const dropPeak = 0.0045 * this.getVolumeMultiplier();
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(Math.max(0.0002, dropPeak), now + 0.014);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+
+      osc.connect(gain);
+      gain.connect(this.rainFilter);
+      osc.start(now);
+      osc.stop(now + 0.16);
+    }
+
+    const nextDelay = 620 + Math.floor(Math.random() * 980);
+    this.rainDropTimerId = window.setTimeout(this.scheduleSoftRainDrop, nextDelay);
+  };
+
+  private stopRainNodesImmediate(): void {
+    if (this.rainDropTimerId !== null) {
+      window.clearTimeout(this.rainDropTimerId);
+      this.rainDropTimerId = null;
+    }
+    if (this.rainSource) {
+      try {
+        this.rainSource.stop();
+      } catch {
+        // Ignore already stopped source
+      }
+      try {
+        this.rainSource.disconnect();
+      } catch {
+        // Ignore disconnect error
+      }
+      this.rainSource = null;
+    }
+  }
+
+  private syncRainAudio(): void {
+    if (typeof window === 'undefined') return;
+    if (this.rainStopTimerId !== null) {
+      window.clearTimeout(this.rainStopTimerId);
+      this.rainStopTimerId = null;
+    }
+
+    if (!this.shouldPlayRain()) {
+      if (this.rainDropTimerId !== null) {
+        window.clearTimeout(this.rainDropTimerId);
+        this.rainDropTimerId = null;
+      }
+      if (this.ctx && this.rainGain && this.rainSource) {
+        const now = this.ctx.currentTime;
+        this.rainGain.gain.setTargetAtTime(0, now, 0.18);
+        this.rainStopTimerId = window.setTimeout(() => {
+          this.rainStopTimerId = null;
+          if (!this.shouldPlayRain()) {
+            this.stopRainNodesImmediate();
+          }
+        }, 700);
+      } else {
+        this.stopRainNodesImmediate();
+      }
+      return;
+    }
+
+    const ctx = this.ensureAudioGraph();
+    if (!ctx) return;
+    if (ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {
+        // Ignore resume restrictions
+      });
+    }
+
+    if (!this.rainHighpass || !this.rainFilter || !this.rainGain) {
+      this.rainHighpass = ctx.createBiquadFilter();
+      this.rainHighpass.type = 'highpass';
+      this.rainHighpass.frequency.value = 120;
+      this.rainHighpass.Q.value = 0.5;
+
+      this.rainFilter = ctx.createBiquadFilter();
+      this.rainFilter.type = 'lowpass';
+      this.rainFilter.frequency.value = 660;
+      this.rainFilter.Q.value = 0.55;
+
+      this.rainGain = ctx.createGain();
+      this.rainGain.gain.value = 0;
+
+      this.rainHighpass.connect(this.rainFilter);
+      this.rainFilter.connect(this.rainGain);
+      this.rainGain.connect(ctx.destination);
+    }
+
+    if (!this.rainNoiseBuffer) {
+      this.rainNoiseBuffer = this.createSoftRainNoiseBuffer(ctx);
+    }
+
+    if (!this.rainSource) {
+      const source = ctx.createBufferSource();
+      source.buffer = this.rainNoiseBuffer;
+      source.loop = true;
+      source.connect(this.rainHighpass);
+      source.start(ctx.currentTime);
+      this.rainSource = source;
+    }
+
+    const targetGain = 0.042 * this.getVolumeMultiplier();
+    this.rainGain.gain.setTargetAtTime(targetGain, ctx.currentTime, 0.45);
+
+    if (this.rainDropTimerId === null) {
+      this.rainDropTimerId = window.setTimeout(this.scheduleSoftRainDrop, 700);
+    }
+  }
+
   public resumeIfUnlocked(): void {
-    if (!this.unlocked || this.muted) return;
+    if (!this.unlocked || this.muted) {
+      this.syncRainAudio();
+      return;
+    }
     if (this.ctx && this.ctx.state === 'suspended') {
       void this.ctx.resume().catch(() => {
         // Ignore resume errors
       });
     }
     this.startAmbientLoop();
+    this.syncRainAudio();
   }
 
   private startAmbientLoop(): void {
