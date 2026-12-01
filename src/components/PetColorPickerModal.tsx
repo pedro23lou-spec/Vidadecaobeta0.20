@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Check, Palette, RotateCcw, X } from 'lucide-react';
 import type { PetAppearance } from '../types/game';
 import { drawPetCharacter } from '../world/canvasRenderer';
@@ -231,8 +231,15 @@ export const PetColorPickerModal: React.FC<PetColorPickerModalProps> = ({
   const [hsl, setHsl] = useState<{ h: number; s: number; l: number }>(() => hexToHsl(safeInitial));
   const [hexInput, setHexInput] = useState<string>(safeInitial);
   const [activeCategory, setActiveCategory] = useState<string>('all');
+  const bodyRef = useRef<HTMLDivElement | null>(null);
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const { guard } = useMenuOpenGuard(isOpen);
+
+  useLayoutEffect(() => {
+    if (!isOpen || !bodyRef.current) return;
+    bodyRef.current.scrollTop = 0;
+    bodyRef.current.scrollTo?.({ top: 0, behavior: 'auto' });
+  }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -389,7 +396,10 @@ export const PetColorPickerModal: React.FC<PetColorPickerModalProps> = ({
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
+        <div
+          ref={bodyRef}
+          className="flex-1 overflow-y-auto [overflow-anchor:none] p-4 sm:p-5 space-y-4"
+        >
           {/* Live Pet Preview + Current Color + Optional HEX */}
           <div className="rounded-2xl bg-[#F3ECE1]/85 border border-[#E5DDD0] p-3.5 flex flex-col sm:flex-row items-center gap-4">
             <div className="shrink-0 flex flex-col items-center">

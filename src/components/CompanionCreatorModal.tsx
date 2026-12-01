@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -171,6 +171,29 @@ function catalogEntryToPlayerAppearance(
   };
 }
 
+const DEFAULT_CREATOR_AGE = QUICK_AGE_OPTIONS[0];
+
+function createDefaultCreatorAppearance(): PetAppearance {
+  const firstEntry = PET_RESIDENT_CATALOG[0];
+  return {
+    primaryColor: PRIMARY_COLOR_SWATCHES[0],
+    secondaryColor: SECONDARY_COLOR_SWATCHES[0],
+    eyeColor: EYE_COLOR_SWATCHES[0],
+    accentColor: ACCENT_COLOR_SWATCHES[0],
+    bodyShape: 'round',
+    earType: 'cat',
+    backFeature: 'tail',
+    faceFeature:
+      firstEntry?.species === 'owl' || firstEntry?.species === 'duck_bird'
+        ? 'beak'
+        : 'cute_eyes',
+    accessory: ACCESSORY_OPTIONS[0],
+    catalogId: firstEntry?.id,
+    species: firstEntry?.species,
+    earTrait: firstEntry?.earTrait,
+  };
+}
+
 function pickRandomCatalogEntry(excludeCatalogId?: string) {
   const pool = excludeCatalogId
     ? PET_RESIDENT_CATALOG.filter((e) => e.id !== excludeCatalogId)
@@ -184,13 +207,17 @@ export const CompanionCreatorModal: React.FC<CompanionCreatorModalProps> = ({
   canCancel,
   onCancel,
   initialPlayerName = '',
-  initialPlayerGender = 'homem',
+  initialPlayerGender = PLAYER_GENDER_OPTIONS[0].value,
   socialBattery,
   socialBatteryNextRechargeMs,
   onConsumeSocialBattery,
   onConfirmCompanion,
 }) => {
-  const initialEntry = useMemo(() => pickRandomCatalogEntry(), []);
+  const resolvedInitialPlayerGender: PlayerGender = PLAYER_GENDER_OPTIONS.some(
+    (opt) => opt.value === initialPlayerGender
+  )
+    ? initialPlayerGender
+    : PLAYER_GENDER_OPTIONS[0].value;
 
   const [step, setStep] = useState<CreatorStep>(1);
   const [aiModeChoice, setAiModeChoice] = useState<'ai' | 'offline'>(() =>
@@ -200,14 +227,14 @@ export const CompanionCreatorModal: React.FC<CompanionCreatorModalProps> = ({
   const [hasServerKey, setHasServerKey] = useState(false);
 
   const [playerName, setPlayerName] = useState(initialPlayerName);
-  const [playerGender, setPlayerGender] = useState<PlayerGender>(initialPlayerGender);
+  const [playerGender, setPlayerGender] = useState<PlayerGender>(resolvedInitialPlayerGender);
   const [name, setName] = useState('Pitoco');
-  const [gender, setGender] = useState<PetGender>('masculino');
-  const [age, setAge] = useState<number>(2);
-  const [ageInput, setAgeInput] = useState<string>('2');
+  const [gender, setGender] = useState<PetGender>(GENDER_OPTIONS[0].value);
+  const [age, setAge] = useState<number>(DEFAULT_CREATOR_AGE);
+  const [ageInput, setAgeInput] = useState<string>(String(DEFAULT_CREATOR_AGE));
 
   const [appearance, setAppearance] = useState<PetAppearance>(() =>
-    catalogEntryToPlayerAppearance(initialEntry)
+    createDefaultCreatorAppearance()
   );
   const [aiPrompt, setAiPrompt] = useState('');
   const [tagline, setTagline] = useState(
@@ -224,6 +251,9 @@ export const CompanionCreatorModal: React.FC<CompanionCreatorModalProps> = ({
   const [selectedTraits, setSelectedTraits] = useState<PetCreatorTraitId[]>([]);
   const [adultMode, setAdultMode] = useState<boolean>(true);
 
+  const backdropRef = useRef<HTMLDivElement | null>(null);
+  const modalPanelRef = useRef<HTMLDivElement | null>(null);
+  const stepBodyRef = useRef<HTMLDivElement | null>(null);
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const importJsonRef = useRef<HTMLInputElement | null>(null);
   const { guard } = useMenuOpenGuard(isOpen);
@@ -248,13 +278,59 @@ export const CompanionCreatorModal: React.FC<CompanionCreatorModalProps> = ({
     []
   );
 
+  const resetModalScrollToTop = useCallback(() => {
+    if (stepBodyRef.current) {
+      stepBodyRef.current.scrollTop = 0;
+      stepBodyRef.current.scrollTo?.({ top: 0, behavior: 'auto' });
+    }
+    if (modalPanelRef.current) {
+      modalPanelRef.current.scrollTop = 0;
+    }
+    if (backdropRef.current) {
+      backdropRef.current.scrollTop = 0;
+    }
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!isOpen) return;
+    const activeEl = document.activeElement;
+    if (
+      activeEl instanceof HTMLElement &&
+      stepBodyRef.current &&
+      stepBodyRef.current.contains(activeEl)
+    ) {
+      activeEl.blur();
+    }
+    resetModalScrollToTop();
+    const rafId = window.requestAnimationFrame(() => {
+      resetModalScrollToTop();
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [isOpen, step, resetModalScrollToTop]);
+
   useEffect(() => {
     if (!isOpen) return;
     setStep(1);
     setSelectedTraits([]);
     setAdultMode(true);
-    setPlayerName((prev) => (prev.trim().length > 0 ? prev : initialPlayerName));
-    setPlayerGender((prev) => prev || initialPlayerGender);
+    if (!canCancel) {
+      setPlayerName(initialPlayerName);
+      setPlayerGender(resolvedInitialPlayerGender);
+      setName('Pitoco');
+      setGender(GENDER_OPTIONS[0].value);
+      setAge(DEFAULT_CREATOR_AGE);
+      setAgeInput(String(DEFAULT_CREATOR_AGE));
+      setAppearance(createDefaultCreatorAppearance());
+      setAiPrompt('');
+      setTagline('Pronto para explorar a cidade e viver grandes histórias!');
+    } else {
+      setPlayerName((prev) => (prev.trim().length > 0 ? prev : initialPlayerName));
+      setPlayerGender((prev) =>
+        PLAYER_GENDER_OPTIONS.some((opt) => opt.value === prev)
+          ? prev
+          : resolvedInitialPlayerGender
+      );
+    }
     setHasLocalKey(getStoredGeminiApiKey().length > 0);
     setAiModeChoice(isAiOfflineMode() ? 'offline' : 'ai');
     setVisualFeedback(null);
@@ -268,7 +344,7 @@ export const CompanionCreatorModal: React.FC<CompanionCreatorModalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [isOpen, initialPlayerName, initialPlayerGender]);
+  }, [isOpen, canCancel, initialPlayerName, resolvedInitialPlayerGender]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -325,7 +401,7 @@ export const CompanionCreatorModal: React.FC<CompanionCreatorModalProps> = ({
     ? Math.floor(parsedTypedAge)
     : Number.isFinite(age) && age >= 1
       ? Math.round(age)
-      : 2;
+      : DEFAULT_CREATOR_AGE;
   const hasEnoughBattery = socialBattery >= 2;
 
   const canProceedFromStep = (targetStep: CreatorStep): boolean => {
@@ -616,12 +692,16 @@ export const CompanionCreatorModal: React.FC<CompanionCreatorModalProps> = ({
 
   return (
     <div
+      ref={backdropRef}
       className="fixed inset-0 z-50 flex items-center justify-center safe-modal-backdrop bg-[#1B1612]/78 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-label="Assistente de Criação do Pet"
     >
-      <div className="w-full max-w-3xl safe-modal-panel bg-[#FAF7F2] border border-[#DFD5C5] rounded-3xl shadow-2xl flex flex-col overflow-hidden">
+      <div
+        ref={modalPanelRef}
+        className="w-full max-w-3xl safe-modal-panel bg-[#FAF7F2] border border-[#DFD5C5] rounded-3xl shadow-2xl flex flex-col overflow-hidden"
+      >
         {/* Header + 5-Step Progress */}
         <div className="px-4 sm:px-5 pt-3.5 sm:pt-4 pb-3 border-b border-[#E5DDD0] bg-[#F5EFE6] space-y-2.5 sm:space-y-3 shrink-0">
           <div className="flex items-start justify-between gap-3">
@@ -680,7 +760,11 @@ export const CompanionCreatorModal: React.FC<CompanionCreatorModalProps> = ({
         </div>
 
         {/* Step Body */}
-        <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5">
+        <div
+          ref={stepBodyRef}
+          className="flex-1 min-h-0 overflow-y-auto [overflow-anchor:none] p-4 sm:p-5"
+        >
+          <div key={step} className="[overflow-anchor:none]">
           {/* ETAPA 1 — GEMINI AI KEY OR CONTINUE WITHOUT AI */}
           {step === 1 && (
             <div className="space-y-4 max-w-2xl mx-auto">
@@ -1386,27 +1470,6 @@ export const CompanionCreatorModal: React.FC<CompanionCreatorModalProps> = ({
                   <button
                     type="button"
                     role="radio"
-                    aria-checked={!adultMode}
-                    onClick={guard(() => setAdultMode(false))}
-                    className={`px-3.5 py-3 rounded-2xl border text-left transition-colors cursor-pointer ${
-                      !adultMode
-                        ? 'bg-emerald-700 text-white border-emerald-800'
-                        : 'bg-white text-[#2B2520] border-[#DFD5C5] hover:bg-[#EFE8DC]'
-                    }`}
-                  >
-                    <p className="text-xs font-bold">Menor / Light</p>
-                    <p
-                      className={`text-[11px] mt-0.5 leading-snug ${
-                        !adultMode ? 'text-emerald-50' : 'text-[#6C6054]'
-                      }`}
-                    >
-                      Falas divertidas, sinceras e leves, sem palavrões pesados.
-                    </p>
-                  </button>
-
-                  <button
-                    type="button"
-                    role="radio"
                     aria-checked={adultMode}
                     onClick={guard(() => setAdultMode(true))}
                     className={`px-3.5 py-3 rounded-2xl border text-left transition-colors cursor-pointer ${
@@ -1422,6 +1485,27 @@ export const CompanionCreatorModal: React.FC<CompanionCreatorModalProps> = ({
                       }`}
                     >
                       Respostas sem filtro e xingamentos pesados se você negligenciar o pet.
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={!adultMode}
+                    onClick={guard(() => setAdultMode(false))}
+                    className={`px-3.5 py-3 rounded-2xl border text-left transition-colors cursor-pointer ${
+                      !adultMode
+                        ? 'bg-emerald-700 text-white border-emerald-800'
+                        : 'bg-white text-[#2B2520] border-[#DFD5C5] hover:bg-[#EFE8DC]'
+                    }`}
+                  >
+                    <p className="text-xs font-bold">Menor / Light</p>
+                    <p
+                      className={`text-[11px] mt-0.5 leading-snug ${
+                        !adultMode ? 'text-emerald-50' : 'text-[#6C6054]'
+                      }`}
+                    >
+                      Falas divertidas, sinceras e leves, sem palavrões pesados.
                     </p>
                   </button>
                 </div>
@@ -1492,6 +1576,7 @@ export const CompanionCreatorModal: React.FC<CompanionCreatorModalProps> = ({
               </div>
             </div>
           )}
+          </div>
         </div>
 
         {/* Wizard Footer Navigation */}
