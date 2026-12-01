@@ -2967,16 +2967,37 @@ export function getZoneNameAt(x: number, y: number, houseTier: HouseTier = 0): s
   return 'Quintal';
 }
 
+export function isPointInsideHouse(
+  x: number,
+  y: number,
+  houseTier: HouseTier = 0
+): boolean {
+  const zones = getZonesForTier(houseTier);
+  for (let i = zones.length - 1; i >= 0; i--) {
+    const z = zones[i];
+    if (z.floor === 'grass') continue;
+    if (x >= z.x && x <= z.x + z.w && y >= z.y && y <= z.y + z.h) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function isPetSeeingFurniture(
   petPos: Vec2,
   furnPos: Vec2,
   houseTier: HouseTier = 0
 ): boolean {
+  const petInside = isPointInsideHouse(petPos.x, petPos.y, houseTier);
+  const furnInside = isPointInsideHouse(furnPos.x, furnPos.y, houseTier);
+  if (petInside !== furnInside) return false;
   const dist = Math.hypot(petPos.x - furnPos.x, petPos.y - furnPos.y);
-  if (dist < 245) return true;
   const petZone = getZoneNameAt(petPos.x, petPos.y, houseTier);
   const furnZone = getZoneNameAt(furnPos.x, furnPos.y, houseTier);
-  return petZone === furnZone && dist < 430;
+  if (petZone === furnZone) {
+    return dist < 430;
+  }
+  return dist < 145;
 }
 
 export function getSpawnableMessSpot(

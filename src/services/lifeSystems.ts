@@ -2354,6 +2354,66 @@ export function formatLockpickCooldownRemaining(ms: number): string {
   return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
 }
 
+export type DiarySleepRiskTier = 'low' | 'rising' | 'high' | 'critical';
+
+export interface DiarySleepWakeRisk {
+  perSecondChance: number;
+  tensionPct: number;
+  tier: DiarySleepRiskTier;
+}
+
+export function computeDiarySleepWakeRisk(
+  sleepMode: 'nap' | 'deep',
+  elapsedOpenSec: number
+): DiarySleepWakeRisk {
+  const t = Math.max(0, elapsedOpenSec);
+  if (sleepMode === 'deep') {
+    let perSecondChance = 0;
+    if (t < 1.5) {
+      perSecondChance = 0.005;
+    } else if (t < 4.5) {
+      perSecondChance = 0.015 + ((t - 1.5) / 3.0) * 0.045;
+    } else if (t < 9.0) {
+      perSecondChance = 0.06 + ((t - 4.5) / 4.5) * 0.14;
+    } else if (t < 15.0) {
+      perSecondChance = 0.2 + ((t - 9.0) / 6.0) * 0.22;
+    } else {
+      perSecondChance = Math.min(0.55, 0.42 + (t - 15.0) * 0.025);
+    }
+    const tensionPct = Math.min(100, Math.round(Math.min(1, t / 13.5) * 100));
+    const tier: DiarySleepRiskTier =
+      tensionPct >= 78
+        ? 'critical'
+        : tensionPct >= 48
+          ? 'high'
+          : tensionPct >= 22
+            ? 'rising'
+            : 'low';
+    return { perSecondChance, tensionPct, tier };
+  }
+
+  let perSecondChance = 0;
+  if (t < 1.2) {
+    perSecondChance = 0.02;
+  } else if (t < 4.0) {
+    perSecondChance = 0.05 + ((t - 1.2) / 2.8) * 0.11;
+  } else if (t < 8.5) {
+    perSecondChance = 0.16 + ((t - 4.0) / 4.5) * 0.2;
+  } else {
+    perSecondChance = Math.min(0.6, 0.36 + (t - 8.5) * 0.04);
+  }
+  const tensionPct = Math.min(100, Math.round(Math.min(1, t / 9.0) * 100));
+  const tier: DiarySleepRiskTier =
+    tensionPct >= 75
+      ? 'critical'
+      : tensionPct >= 45
+        ? 'high'
+        : tensionPct >= 20
+          ? 'rising'
+          : 'low';
+  return { perSecondChance, tensionPct, tier };
+}
+
 // ============================================================================
 // BLOCO 3: RITMO SOCIAL, MEMÓRIA DE REPETIÇÃO, COOLDOWN 30M & CURTIR A DOIS
 // ============================================================================

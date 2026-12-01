@@ -20,7 +20,7 @@ import {
 } from './components/CompanionCreatorModal';
 import { CookingMinigameModal } from './components/CookingMinigameModal';
 import { DiaryLockpickMinigameModal } from './components/DiaryLockpickMinigameModal';
-import { DiaryModal, type DiaryViewPhase } from './components/DiaryModal';
+import { DiaryModal, type DiarySneakInfo, type DiaryViewPhase } from './components/DiaryModal';
 import { DishwashingMinigameModal } from './components/DishwashingMinigameModal';
 import { EaselModal } from './components/EaselModal';
 import { FishingMinigameModal } from './components/FishingMinigameModal';
@@ -64,6 +64,7 @@ import {
   type BathMode,
   buildPetBoostProgressionOrder,
   CAREER_LEVELS,
+  computeDiarySleepWakeRisk,
   computeFoodEffects,
   computeScaledAffinityGain,
   createInitialHouseBillState,
@@ -406,6 +407,7 @@ import {
   isPhoneFurniture,
   isPointBlocked,
   isPointInRoom,
+  isPointInsideHouse,
   isPointOnMailbox,
   isPointOnOutdoorTrash,
   isRugFurniture,
@@ -2947,6 +2949,14 @@ export default function App() {
     furnitureId: string | null;
     phase: DiaryViewPhase;
   }>({ open: false, furnitureId: null, phase: 'choice' });
+  const [diarySneakInfo, setDiarySneakInfo] = useState<DiarySneakInfo | null>(null);
+  const diarySneakInfoRef = useRef<DiarySneakInfo | null>(null);
+  diarySneakInfoRef.current = diarySneakInfo;
+  const diarySneakOpenedAtRef = useRef<number>(0);
+  const lastDiarySleepTickAtRef = useRef<number>(0);
+  const lastDiarySneakClosedAtRef = useRef<number>(0);
+  const lastDiarySleepElapsedRef = useRef<number>(0);
+  const diarySleepDisturbanceBonusRef = useRef<number>(0);
   const [diaryLockpickOpen, setDiaryLockpickOpen] = useState(false);
   const diaryLockpickOpenRef = useRef(false);
   diaryLockpickOpenRef.current = diaryLockpickOpen;
@@ -4845,6 +4855,7 @@ export default function App() {
       if (
         petCityLocationRef.current !== 'home' ||
         pet.state === 'WORKING' ||
+        !isPointInsideHouse(pet.x, pet.y, houseTierRef.current) ||
         (pet.state === 'SLEEPING' && !options?.wakeFromSleep)
       ) {
         return;
@@ -6952,7 +6963,7 @@ export default function App() {
             tvChannelModalIdRef.current ||
             easelModalOpenRef.current ||
             collabOpenRef.current ||
-            diaryModalRef.current.open ||
+            (diaryModalRef.current.open && diaryModalRef.current.phase !== 'reading_sneak') ||
             diaryLockpickOpenRef.current ||
             bookshelfModalIdRef.current ||
             seedPickerPlotIdRef.current ||
@@ -7129,7 +7140,6 @@ export default function App() {
         activeSceneRef.current !== 'home' ||
         (petCityLocationRef.current !== 'home' && !returningHomeFromGateRef.current);
 
-      // If pet is away from home while diary is open, lock diary immediately (unless already lockpicked)
       if (
         diaryModalRef.current.open &&
         diaryModalRef.current.phase !== 'locked_working' &&
@@ -7138,20 +7148,42 @@ export default function App() {
       ) {
         diaryCaughtSeqRef.current = null;
         setDiaryCaughtApproaching(false);
+        setDiarySneakInfo(null);
         setDiaryModal((prev) => ({ ...prev, phase: 'locked_working' }));
       } else if (!petAwayFromHomeNow) {
+        const pNow = petRef.current;
+        const canSneakImmediatelyNow =
+          pNow.state === 'SLEEPING' ||
+          !isPointInsideHouse(pNow.x, pNow.y, houseTierRef.current);
         if (diaryLockpickOpenRef.current) {
           setDiaryLockpickOpen(false);
-          setDiaryModal((prev) => ({ ...prev, open: true, phase: 'choice' }));
+          if (canSneakImmediatelyNow) {
+            diarySneakOpenedAtRef.current = nowMs;
+            lastDiarySleepTickAtRef.current = nowMs;
+            diarySleepDisturbanceBonusRef.current = 0;
+            setDiaryModal((prev) => ({ ...prev, open: true, phase: 'reading_sneak' }));
+          } else {
+            setDiaryModal((prev) => ({ ...prev, open: true, phase: 'choice' }));
+          }
         } else if (
           diaryModalRef.current.open &&
           diaryModalRef.current.phase === 'locked_working'
         ) {
-          setDiaryModal((prev) => ({ ...prev, phase: 'choice' }));
+          if (canSneakImmediatelyNow) {
+            diarySneakOpenedAtRef.current = nowMs;
+            lastDiarySleepTickAtRef.current = nowMs;
+            diarySleepDisturbanceBonusRef.current = 0;
+            setDiaryModal((prev) => ({ ...prev, phase: 'reading_sneak' }));
+          } else {
+            setDiaryModal((prev) => ({ ...prev, phase: 'choice' }));
+          }
         } else if (
           diaryModalRef.current.open &&
           diaryModalRef.current.phase === 'reading_lockpicked'
         ) {
+          diarySneakOpenedAtRef.current = nowMs;
+          lastDiarySleepTickAtRef.current = nowMs;
+          diarySleepDisturbanceBonusRef.current = 0;
           setDiaryModal((prev) => ({ ...prev, phase: 'reading_sneak' }));
         }
       }
@@ -7188,6 +7220,7 @@ export default function App() {
           p.bubbleTimer = 4.6;
           triggerHudBubble(reactLine, 'speech');
 
+          setDiarySneakInfo(null);
           setDiaryModal((prev) => ({ ...prev, open: false, phase: 'choice' }));
           soundFx.playCaught();
           addFloatingNotice(p.x, p.y - 34, `🚨 FLAGRA! -${penalty} Afinidade`, '#DC2626');
@@ -7215,21 +7248,78 @@ export default function App() {
         }
       }
 
-      // Live Flagra check if sneaking into diary and pet walks near/sees while awake at home
+      // Live Flagra & progressive sleep-risk checks while reading secret diary
       if (
-        !diaryCaughtSeqRef.current?.active &&
         diaryModalRef.current.open &&
         diaryModalRef.current.phase === 'reading_sneak' &&
         diaryModalRef.current.furnitureId &&
         petCityLocationRef.current === 'home' &&
-        petRef.current.state !== 'SLEEPING' &&
         petRef.current.state !== 'WORKING'
       ) {
-        const diaryFurn = furnitureRef.current.find(
-          (f) => f.id === diaryModalRef.current.furnitureId
-        );
-        if (diaryFurn && isPetSeeingFurniture(petRef.current, diaryFurn, houseTierRef.current)) {
-          triggerDiaryCaught();
+        const p = petRef.current;
+        const petInsideHouse = isPointInsideHouse(p.x, p.y, houseTierRef.current);
+
+        if (!petInsideHouse) {
+          // Sem flagra enquanto estiver fora da casa (quintal / calçada)
+          const prevInfo = diarySneakInfoRef.current;
+          if (!prevInfo || prevInfo.situation !== 'outside_yard') {
+            setDiarySneakInfo({
+              situation: 'outside_yard',
+              tensionPct: 0,
+              tier: 'low',
+              elapsedSec: 0,
+            });
+          }
+        } else if (p.state === 'SLEEPING') {
+          if (diarySneakOpenedAtRef.current <= 0) {
+            diarySneakOpenedAtRef.current = nowMs;
+            lastDiarySleepTickAtRef.current = nowMs;
+          }
+          const sleepMode = p.sleepMode ?? 'deep';
+          const elapsedSec =
+            Math.max(0, (nowMs - diarySneakOpenedAtRef.current) / 1000) +
+            diarySleepDisturbanceBonusRef.current;
+          const risk = computeDiarySleepWakeRisk(sleepMode, elapsedSec);
+          const nextSituation = sleepMode === 'nap' ? 'sleeping_light' : 'sleeping_deep';
+          const prevInfo = diarySneakInfoRef.current;
+          if (
+            !prevInfo ||
+            prevInfo.situation !== nextSituation ||
+            prevInfo.tier !== risk.tier ||
+            Math.abs(prevInfo.tensionPct - risk.tensionPct) >= 4
+          ) {
+            setDiarySneakInfo({
+              situation: nextSituation,
+              tensionPct: risk.tensionPct,
+              tier: risk.tier,
+              elapsedSec,
+            });
+          }
+
+          if (!diaryCaughtSeqRef.current?.active && nowMs - lastDiarySleepTickAtRef.current >= 1000) {
+            lastDiarySleepTickAtRef.current = nowMs;
+            if (Math.random() < risk.perSecondChance) {
+              triggerDiaryCaught({ wakeFromSleep: true });
+            }
+          }
+        } else {
+          const prevInfo = diarySneakInfoRef.current;
+          if (!prevInfo || prevInfo.situation !== 'awake_inside') {
+            setDiarySneakInfo({
+              situation: 'awake_inside',
+              tensionPct: 100,
+              tier: 'critical',
+              elapsedSec: 0,
+            });
+          }
+          if (!diaryCaughtSeqRef.current?.active) {
+            const diaryFurn = furnitureRef.current.find(
+              (f) => f.id === diaryModalRef.current.furnitureId
+            );
+            if (diaryFurn && isPetSeeingFurniture(p, diaryFurn, houseTierRef.current)) {
+              triggerDiaryCaught();
+            }
+          }
         }
       }
       }
@@ -9820,6 +9910,58 @@ export default function App() {
     );
   }, []);
 
+  const startDiarySneakSession = useCallback(
+    (furnitureId: string | null) => {
+      const now = Date.now();
+      const pet = petRef.current;
+      const petInsideHouse = isPointInsideHouse(pet.x, pet.y, houseTierRef.current);
+      let disturbanceBonus = 0;
+      if (pet.state === 'SLEEPING' && lastDiarySneakClosedAtRef.current > 0) {
+        const closedAgoMs = now - lastDiarySneakClosedAtRef.current;
+        if (closedAgoMs < 6000) {
+          disturbanceBonus = Math.max(
+            0,
+            lastDiarySleepElapsedRef.current * (1 - closedAgoMs / 6000) * 0.45
+          );
+        }
+      }
+      diarySneakOpenedAtRef.current = now;
+      lastDiarySleepTickAtRef.current = now;
+      diarySleepDisturbanceBonusRef.current = disturbanceBonus;
+
+      if (!petInsideHouse) {
+        setDiarySneakInfo({
+          situation: 'outside_yard',
+          tensionPct: 0,
+          tier: 'low',
+          elapsedSec: 0,
+        });
+      } else if (pet.state === 'SLEEPING') {
+        const sleepMode = pet.sleepMode ?? 'deep';
+        const initialRisk = computeDiarySleepWakeRisk(sleepMode, disturbanceBonus);
+        setDiarySneakInfo({
+          situation: sleepMode === 'nap' ? 'sleeping_light' : 'sleeping_deep',
+          tensionPct: initialRisk.tensionPct,
+          tier: initialRisk.tier,
+          elapsedSec: disturbanceBonus,
+        });
+      } else {
+        setDiarySneakInfo({
+          situation: 'awake_inside',
+          tensionPct: 100,
+          tier: 'critical',
+          elapsedSec: 0,
+        });
+      }
+
+      setHasUnreadDiary(false);
+      setDiaryModal({ open: true, furnitureId, phase: 'reading_sneak' });
+      incrementPersonalityCounter(pet, 'creativeAndDiary', 1);
+      completeWish('use_diary');
+    },
+    [completeWish, incrementPersonalityCounter]
+  );
+
   const handleOpenDiaryModal = useCallback(
     (furnitureId: string) => {
       const now = Date.now();
@@ -9828,7 +9970,7 @@ export default function App() {
         (f) => f.id === furnitureId && f.type === 'diary'
       );
       if (!item) return;
-      modalActionCooldownUntilRef.current = now + 1000;
+      modalActionCooldownUntilRef.current = now + 500;
       diaryCaughtSeqRef.current = null;
       setDiaryCaughtApproaching(false);
 
@@ -9846,29 +9988,24 @@ export default function App() {
             : `🔒 Diário trancado enquanto ${pet.name} está fora de casa!`,
           '#D97706'
         );
+        setDiarySneakInfo(null);
         setDiaryModal({ open: true, furnitureId: item.id, phase: 'locked_working' });
         return;
       }
 
-      if (pet.state === 'SLEEPING') {
-        setHasUnreadDiary(false);
-        setDiaryModal({ open: true, furnitureId: item.id, phase: 'reading_sneak' });
-        incrementPersonalityCounter(pet, 'creativeAndDiary', 1);
-        completeWish('use_diary');
-        if (petCityLocationRef.current === 'home' && Math.random() < 0.33) {
-          triggerDiaryCaught({ wakeFromSleep: true });
-        }
+      const petInsideHouse = isPointInsideHouse(pet.x, pet.y, houseTierRef.current);
+      if (pet.state === 'SLEEPING' || !petInsideHouse) {
+        startDiarySneakSession(item.id);
         return;
       }
 
+      setDiarySneakInfo(null);
       setDiaryModal({ open: true, furnitureId: item.id, phase: 'choice' });
     },
     [
       addFloatingNotice,
-      completeWish,
-      incrementPersonalityCounter,
       isPetAwayFromHomeForDiary,
-      triggerDiaryCaught,
+      startDiarySneakSession,
     ]
   );
 
@@ -9876,20 +10013,15 @@ export default function App() {
     const now = Date.now();
     if (now < modalActionCooldownUntilRef.current) return;
     if (diaryCaughtSeqRef.current?.active) return;
-    modalActionCooldownUntilRef.current = now + 1000;
+    modalActionCooldownUntilRef.current = now + 500;
     const pet = petRef.current;
     if (isPetAwayFromHomeForDiary()) {
+      setDiarySneakInfo(null);
       setDiaryModal((prev) => ({ ...prev, phase: 'locked_working' }));
       return;
     }
-    if (pet.state === 'SLEEPING') {
-      setHasUnreadDiary(false);
-      setDiaryModal((prev) => ({ ...prev, phase: 'reading_sneak' }));
-      incrementPersonalityCounter(pet, 'creativeAndDiary', 1);
-      completeWish('use_diary');
-      if (petCityLocationRef.current === 'home' && Math.random() < 0.33) {
-        triggerDiaryCaught({ wakeFromSleep: true });
-      }
+    if (pet.state === 'SLEEPING' || !isPointInsideHouse(pet.x, pet.y, houseTierRef.current)) {
+      startDiarySneakSession(diaryModal.furnitureId);
       return;
     }
     const chance = getDiaryPermissionChance(pet.affinity);
@@ -9900,6 +10032,7 @@ export default function App() {
       pet.bubbleTimer = 3.8;
       triggerHudBubble(okText, 'speech');
       setHasUnreadDiary(false);
+      setDiarySneakInfo(null);
       setDiaryModal((prev) => ({ ...prev, phase: 'reading_permitted' }));
       incrementPersonalityCounter(pet, 'creativeAndDiary', 1);
       completeWish('use_diary');
@@ -9930,25 +10063,22 @@ export default function App() {
     const now = Date.now();
     if (now < modalActionCooldownUntilRef.current) return;
     if (diaryCaughtSeqRef.current?.active) return;
-    modalActionCooldownUntilRef.current = now + 1000;
+    modalActionCooldownUntilRef.current = now + 500;
     const pet = petRef.current;
     if (isPetAwayFromHomeForDiary()) {
+      setDiarySneakInfo(null);
       setDiaryModal((prev) => ({ ...prev, phase: 'locked_working' }));
       return;
     }
-    if (pet.state === 'SLEEPING') {
-      setHasUnreadDiary(false);
-      setDiaryModal((prev) => ({ ...prev, phase: 'reading_sneak' }));
-      incrementPersonalityCounter(pet, 'creativeAndDiary', 1);
-      completeWish('use_diary');
-      if (petCityLocationRef.current === 'home' && Math.random() < 0.33) {
-        triggerDiaryCaught({ wakeFromSleep: true });
-      }
+    if (pet.state === 'SLEEPING' || !isPointInsideHouse(pet.x, pet.y, houseTierRef.current)) {
+      startDiarySneakSession(diaryModal.furnitureId);
       return;
     }
     const diaryFurn = furnitureRef.current.find((f) => f.id === diaryModal.furnitureId);
-    const isAwakeAtHome = petCityLocationRef.current === 'home';
-    if (isAwakeAtHome) {
+    const isAwakeInsideAtHome =
+      petCityLocationRef.current === 'home' &&
+      isPointInsideHouse(pet.x, pet.y, houseTierRef.current);
+    if (isAwakeInsideAtHome) {
       const seesDiary = Boolean(
         diaryFurn && isPetSeeingFurniture(pet, diaryFurn, houseTierRef.current)
       );
@@ -9957,10 +10087,7 @@ export default function App() {
         return;
       }
     }
-    setHasUnreadDiary(false);
-    setDiaryModal((prev) => ({ ...prev, phase: 'reading_sneak' }));
-    incrementPersonalityCounter(pet, 'creativeAndDiary', 1);
-    completeWish('use_diary');
+    startDiarySneakSession(diaryModal.furnitureId);
   };
 
   const handleTryDiaryLockpickWithClip = () => {
@@ -10005,11 +10132,16 @@ export default function App() {
       '🔓 Cadeado aberto com clips!',
       '#16A34A'
     );
-    setDiaryModal({
-      open: true,
-      furnitureId: diaryFurn?.id ?? diaryModalRef.current.furnitureId,
-      phase: isPetAwayFromHomeForDiary() ? 'reading_lockpicked' : 'reading_sneak',
-    });
+    if (isPetAwayFromHomeForDiary()) {
+      setDiarySneakInfo(null);
+      setDiaryModal({
+        open: true,
+        furnitureId: diaryFurn?.id ?? diaryModalRef.current.furnitureId,
+        phase: 'reading_lockpicked',
+      });
+    } else {
+      startDiarySneakSession(diaryFurn?.id ?? diaryModalRef.current.furnitureId);
+    }
   };
 
   const handleDiaryLockpickFailed = useCallback(
@@ -15698,16 +15830,15 @@ export default function App() {
           }
           const pet = petRef.current;
           if (isPetAwayFromHomeForDiary()) {
+            setDiarySneakInfo(null);
             setDiaryModal({ open: true, furnitureId: diary.id, phase: 'locked_working' });
-          } else if (pet.state === 'SLEEPING') {
-            setHasUnreadDiary(false);
-            setDiaryModal({ open: true, furnitureId: diary.id, phase: 'reading_sneak' });
-            incrementPersonalityCounter(pet, 'creativeAndDiary', 1);
-            completeWish('use_diary');
-            if (petCityLocationRef.current === 'home' && Math.random() < 0.33) {
-              triggerDiaryCaught({ wakeFromSleep: true });
-            }
+          } else if (
+            pet.state === 'SLEEPING' ||
+            !isPointInsideHouse(pet.x, pet.y, houseTierRef.current)
+          ) {
+            startDiarySneakSession(diary.id);
           } else {
+            setDiarySneakInfo(null);
             setDiaryModal({ open: true, furnitureId: diary.id, phase: 'choice' });
           }
           return;
@@ -18148,6 +18279,12 @@ export default function App() {
     recentCompletedWishKindsRef.current = [];
     wishCycleRefillAtRef.current = 0;
     setDiaryModal({ open: false, furnitureId: null, phase: 'choice' });
+    setDiarySneakInfo(null);
+    diarySneakOpenedAtRef.current = 0;
+    lastDiarySleepTickAtRef.current = 0;
+    lastDiarySneakClosedAtRef.current = 0;
+    lastDiarySleepElapsedRef.current = 0;
+    diarySleepDisturbanceBonusRef.current = 0;
     setDiaryLockpickOpen(false);
     setDiaryLockpickCooldownEndTime(0);
     diaryLockpickCooldownEndRef.current = 0;
@@ -21059,11 +21196,22 @@ export default function App() {
         lockpickCooldownEndTime={diaryLockpickCooldownEndTime}
         lockpickLastFailed={diaryLockpickLastFailed}
         awayReason={hudStats.state === 'WORKING' ? 'working' : 'away'}
+        sneakInfo={diarySneakInfo}
         onClose={() => {
           const now = Date.now();
           if (now < modalActionCooldownUntilRef.current) return;
           if (diaryCaughtSeqRef.current?.active) return;
-          modalActionCooldownUntilRef.current = now + 1000;
+          modalActionCooldownUntilRef.current = now + 400;
+          if (
+            diaryModalRef.current.phase === 'reading_sneak' &&
+            petRef.current.state === 'SLEEPING'
+          ) {
+            lastDiarySneakClosedAtRef.current = now;
+            lastDiarySleepElapsedRef.current =
+              Math.max(0, (now - diarySneakOpenedAtRef.current) / 1000) +
+              diarySleepDisturbanceBonusRef.current;
+          }
+          setDiarySneakInfo(null);
           setDiaryModal((prev) => ({ ...prev, open: false }));
         }}
         onAskPermission={handleAskDiaryPermission}

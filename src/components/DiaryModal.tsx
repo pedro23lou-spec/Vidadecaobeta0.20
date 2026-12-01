@@ -23,6 +23,19 @@ export type DiaryViewPhase =
   | 'caught'
   | 'locked_working';
 
+export type DiarySneakSituation =
+  | 'awake_inside'
+  | 'outside_yard'
+  | 'sleeping_light'
+  | 'sleeping_deep';
+
+export interface DiarySneakInfo {
+  situation: DiarySneakSituation;
+  tensionPct: number;
+  tier: 'low' | 'rising' | 'high' | 'critical';
+  elapsedSec: number;
+}
+
 interface DiaryModalProps {
   isOpen: boolean;
   phase: DiaryViewPhase;
@@ -36,6 +49,7 @@ interface DiaryModalProps {
   lockpickCooldownEndTime?: number;
   lockpickLastFailed?: boolean;
   awayReason?: 'working' | 'away';
+  sneakInfo?: DiarySneakInfo | null;
   onClose: () => void;
   onAskPermission: () => void;
   onSneakRead: () => void;
@@ -71,12 +85,13 @@ export const DiaryModal: React.FC<DiaryModalProps> = ({
   lockpickCooldownEndTime = 0,
   lockpickLastFailed = false,
   awayReason = 'working',
+  sneakInfo = null,
   onClose,
   onAskPermission,
   onSneakRead,
   onTryLockpickWithClip,
 }) => {
-  const { guard, isGuarded, arm } = useMenuOpenGuard(isOpen, 750, phase);
+  const { guard, isGuarded, arm } = useMenuOpenGuard(isOpen, 500, phase);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
@@ -176,7 +191,7 @@ export const DiaryModal: React.FC<DiaryModalProps> = ({
         </div>
 
         {/* Body */}
-        <div className="p-5 overflow-y-auto">
+        <div className="flex-1 min-h-0 p-4 sm:p-5 overflow-y-auto">
           {phase === 'locked_working' && (
             <div className="text-center py-4 space-y-3.5">
               <div className="w-14 h-14 rounded-2xl bg-amber-100 border border-amber-300 text-amber-800 flex items-center justify-center mx-auto shadow-xs">
@@ -366,10 +381,63 @@ export const DiaryModal: React.FC<DiaryModalProps> = ({
                       🚨 {petName} percebeu você lendo escondido e está se aproximando!
                     </span>
                   </div>
+                ) : sneakInfo?.situation === 'outside_yard' ? (
+                  <div className="px-3.5 py-2.5 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-950 text-xs font-medium space-y-1">
+                    <p className="font-semibold">
+                      🌿 {petName} está fora de casa no momento — leia rápido!
+                    </p>
+                    <p className="text-[11px] text-emerald-900/90 leading-snug">
+                      Sem risco de flagra enquanto ele continuar lá fora, mas se voltar para dentro de casa e vir o diário aberto, pode dar flagra na hora!
+                    </p>
+                  </div>
+                ) : sneakInfo?.situation === 'sleeping_deep' ||
+                  sneakInfo?.situation === 'sleeping_light' ? (
+                  <div
+                    className={`px-3.5 py-2.5 rounded-xl border text-xs space-y-2 ${
+                      sneakInfo.tier === 'critical'
+                        ? 'bg-rose-50 border-rose-300 text-rose-950'
+                        : sneakInfo.tier === 'high'
+                          ? 'bg-amber-50 border-amber-300 text-amber-950'
+                          : 'bg-indigo-50 border-indigo-200 text-indigo-950'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 font-semibold">
+                      <span>
+                        {sneakInfo.situation === 'sleeping_deep'
+                          ? sneakInfo.tier === 'low'
+                            ? `😴 ${petName} está em sono profundo (risco baixo no início)`
+                            : sneakInfo.tier === 'rising'
+                              ? `😪 ${petName} se mexeu no sono... risco subindo!`
+                              : `🚨 ${petName} quase acordando! Feche o diário agora!`
+                          : sneakInfo.tier === 'high' || sneakInfo.tier === 'critical'
+                            ? `🚨 Cochilo quase acabando! Feche rápido!`
+                            : `💤 ${petName} está cochilando (sono leve) — leia rapidinho!`}
+                      </span>
+                      <span className="text-[10.5px] font-bold tabular-nums shrink-0">
+                        {sneakInfo.tensionPct}%
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full rounded-full bg-black/10 overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all duration-300 ${
+                          sneakInfo.tier === 'critical'
+                            ? 'bg-rose-600'
+                            : sneakInfo.tier === 'high'
+                              ? 'bg-amber-600'
+                              : sneakInfo.tier === 'rising'
+                                ? 'bg-amber-500'
+                                : 'bg-indigo-600'
+                        }`}
+                        style={{ width: `${Math.max(4, sneakInfo.tensionPct)}%` }}
+                      />
+                    </div>
+                    <p className="text-[11px] opacity-90 leading-snug">
+                      Quanto mais tempo o diário ficar aberto, maior a chance de {petName} acordar e dar flagra (-15 Afinidade).
+                    </p>
+                  </div>
                 ) : (
-                  <div className="px-3.5 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-medium">
-                    ⚠️ Leitura secreta: cuidado! Há risco de flagra se {petName} chegar perto ou
-                    perceber (-15 a -20 Afinidade).
+                  <div className="px-3.5 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs font-medium">
+                    ⚠️ Leitura secreta: {petName} está acordado dentro de casa! Feche rápido antes que ele olhe para cá (-15 Afinidade).
                   </div>
                 )
               ) : (
@@ -411,6 +479,26 @@ export const DiaryModal: React.FC<DiaryModalProps> = ({
             </div>
           )}
         </div>
+
+        {phase === 'reading_sneak' && !isCaughtApproaching && (
+          <div className="shrink-0 px-4 sm:px-5 py-3 border-t border-[#E5DDD0] bg-[#F5ECE8] flex items-center justify-between gap-3">
+            <span className="text-[11px] text-[#6C6054] font-medium truncate">
+              {sneakInfo?.situation === 'outside_yard'
+                ? 'Feche antes que entre em casa'
+                : sneakInfo?.situation === 'sleeping_deep' ||
+                    sneakInfo?.situation === 'sleeping_light'
+                  ? 'Leia rápido e feche antes que acorde'
+                  : 'Feche rápido antes que perceba'}
+            </span>
+            <button
+              type="button"
+              onClick={handleSafeClose}
+              className="px-4 py-2 rounded-xl bg-[#2B2520] hover:bg-[#3E352D] text-[#FAF7F2] text-xs font-bold transition-colors cursor-pointer shrink-0"
+            >
+              Fechar Diário Rápido
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
