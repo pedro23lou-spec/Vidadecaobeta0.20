@@ -53,8 +53,17 @@ import {
   type TrashPestKind,
 } from './components/TrashPestMinigameModal';
 import { TvChannelModal } from './components/TvChannelModal';
+import { TutorialPopupModal } from './components/TutorialPopupModal';
 import { WishesPanel } from './components/WishesPanel';
 import { computeEarlyAbandonPayout, WorkGateModal } from './components/WorkGateModal';
+import {
+  dismissTutorialTopic,
+  loadDismissedTutorials,
+  resetDismissedTutorials,
+  TUTORIAL_STORAGE_KEY,
+  TUTORIAL_TOPICS_BY_ID,
+  type TutorialTopicId,
+} from './services/tutorials';
 import { CITY_HOUSES, CITY_LANDMARKS, WORK_CONTEXT_META, type CityWorkContext } from './world/cityData';
 import type { PetMoodEmotion, ScreenApproachRenderState } from './world/canvasRenderer';
 import {
@@ -2963,6 +2972,51 @@ export default function App() {
   const [diaryLockpickLastFailed, setDiaryLockpickLastFailed] = useState(false);
   const [diaryCaughtLoss, setDiaryCaughtLoss] = useState(15);
   const [diaryCaughtApproaching, setDiaryCaughtApproaching] = useState(false);
+
+  // First-access tutorial pop-ups & persistent "Não exibir mais" preferences
+  const [dismissedTutorials, setDismissedTutorials] = useState<TutorialTopicId[]>(() =>
+    loadDismissedTutorials()
+  );
+  const dismissedTutorialsRef = useRef<TutorialTopicId[]>(dismissedTutorials);
+  dismissedTutorialsRef.current = dismissedTutorials;
+  const [activeTutorialTopicId, setActiveTutorialTopicId] = useState<TutorialTopicId | null>(null);
+  const activeTutorialTopicIdRef = useRef<TutorialTopicId | null>(null);
+  activeTutorialTopicIdRef.current = activeTutorialTopicId;
+  const sessionShownTutorialsRef = useRef<Set<TutorialTopicId>>(new Set());
+
+  const maybeTriggerTutorial = useCallback((topicId: TutorialTopicId) => {
+    if (dismissedTutorialsRef.current.includes(topicId)) return;
+    if (sessionShownTutorialsRef.current.has(topicId)) return;
+    if (activeTutorialTopicIdRef.current) return;
+    sessionShownTutorialsRef.current.add(topicId);
+    activeTutorialTopicIdRef.current = topicId;
+    setActiveTutorialTopicId(topicId);
+  }, []);
+
+  const handleContinueTutorial = useCallback((dontShowAgain: boolean) => {
+    const currentId = activeTutorialTopicIdRef.current;
+    activeTutorialTopicIdRef.current = null;
+    setActiveTutorialTopicId(null);
+    if (currentId === 'diary') {
+      const now = Date.now();
+      diarySneakOpenedAtRef.current = now;
+      lastDiarySleepTickAtRef.current = now;
+    }
+    if (dontShowAgain && currentId) {
+      setDismissedTutorials((prev) => {
+        const next = dismissTutorialTopic(prev, currentId);
+        dismissedTutorialsRef.current = next;
+        return next;
+      });
+    }
+  }, []);
+
+  const handleResetTutorials = useCallback(() => {
+    const next = resetDismissedTutorials();
+    dismissedTutorialsRef.current = next;
+    setDismissedTutorials(next);
+    sessionShownTutorialsRef.current.clear();
+  }, []);
   const [repairModal, setRepairModal] = useState<{
     open: boolean;
     furnitureId: string | null;
@@ -6979,6 +7033,7 @@ export default function App() {
             trashPestKindRef.current ||
             phoneHubOpenRef.current ||
             homeVisitorModalIdRef.current ||
+            Boolean(activeTutorialTopicIdRef.current) ||
             activeSceneRef.current !== 'home'
         ),
         petMemoryEngineRef.current
@@ -7254,7 +7309,8 @@ export default function App() {
         diaryModalRef.current.phase === 'reading_sneak' &&
         diaryModalRef.current.furnitureId &&
         petCityLocationRef.current === 'home' &&
-        petRef.current.state !== 'WORKING'
+        petRef.current.state !== 'WORKING' &&
+        !activeTutorialTopicIdRef.current
       ) {
         const p = petRef.current;
         const petInsideHouse = isPointInsideHouse(p.x, p.y, houseTierRef.current);
@@ -10679,7 +10735,8 @@ export default function App() {
       lakeActionOpen ||
       quickGigOpen ||
       easelModalOpen ||
-      collabOpen;
+      collabOpen ||
+      Boolean(activeTutorialTopicId);
 
     if (hardBlocked || (isIdleReason && softModalOrEditOpen)) {
       dismissScreenApproach();
@@ -10688,6 +10745,7 @@ export default function App() {
     achievementsOpen,
     activeScene,
     activeSeedToPlant,
+    activeTutorialTopicId,
     basketballOpen,
     billMinigameOpen,
     bookshelfModalId,
@@ -10722,6 +10780,44 @@ export default function App() {
     tvChannelModalId,
     workGateOpen,
   ]);
+
+  // First-access tutorial pop-up triggers for core systems
+  useEffect(() => {
+    if (creatorState.open) return;
+    if (diaryModal.open && diaryModal.phase !== 'caught') {
+      maybeTriggerTutorial('diary');
+    }
+  }, [creatorState.open, diaryModal.open, diaryModal.phase, maybeTriggerTutorial]);
+
+  useEffect(() => {
+    if (creatorState.open) return;
+    if (chatOpen) {
+      maybeTriggerTutorial('ai');
+    }
+  }, [chatOpen, creatorState.open, maybeTriggerTutorial]);
+
+  useEffect(() => {
+    if (creatorState.open) return;
+    if (profileOpen) {
+      maybeTriggerTutorial('affinity');
+    }
+  }, [creatorState.open, maybeTriggerTutorial, profileOpen]);
+
+  useEffect(() => {
+    if (creatorState.open) return;
+    if (workGateOpen) {
+      maybeTriggerTutorial('careers');
+    }
+  }, [creatorState.open, maybeTriggerTutorial, workGateOpen]);
+
+  useEffect(() => {
+    if (creatorState.open) return;
+    if (socialOpen || activeScene === 'park' || activeScene === 'neighbor_house') {
+      maybeTriggerTutorial('relationships');
+    } else if (activeScene === 'city') {
+      maybeTriggerTutorial('home_city_needs');
+    }
+  }, [activeScene, creatorState.open, maybeTriggerTutorial, socialOpen]);
 
   // Scheduler for ~3m total-idle Tok-Tok glass knock, ~5m no-direct-contact approach, and dirty-bath fourth-wall callout
   useEffect(() => {
@@ -17701,6 +17797,7 @@ export default function App() {
       QUICK_GIG_HOURLY_CAP_STORAGE_KEY,
       HAPPINESS_DECAY_STORAGE_KEY,
       AI_OFFLINE_MODE_STORAGE_KEY,
+      TUTORIAL_STORAGE_KEY,
     ];
     try {
       for (const key of keysToBackup) {
@@ -17787,6 +17884,7 @@ export default function App() {
           QUICK_GIG_HOURLY_CAP_STORAGE_KEY,
           HAPPINESS_DECAY_STORAGE_KEY,
           AI_OFFLINE_MODE_STORAGE_KEY,
+          TUTORIAL_STORAGE_KEY,
         ]);
 
         for (const key of allowedKeys) {
@@ -18128,6 +18226,11 @@ export default function App() {
           setIsMuted(soundFx.isMuted());
         }
 
+        const restoredTutorials = loadDismissedTutorials();
+        dismissedTutorialsRef.current = restoredTutorials;
+        setDismissedTutorials(restoredTutorials);
+        sessionShownTutorialsRef.current.clear();
+
         setHudStats({
           name: restoredPet.name,
           gender: restoredPet.gender,
@@ -18225,6 +18328,8 @@ export default function App() {
   const handleResetForNewPet = () => {
     cancelPlacementOrSeed();
     setSelectedFurnitureId(null);
+    setActiveTutorialTopicId(null);
+    activeTutorialTopicIdRef.current = null;
     setChatOpen(false);
     setProfileOpen(false);
     setWishesOpen(false);
@@ -19454,6 +19559,8 @@ export default function App() {
           cafeteriaOpen={cafeteriaEventOpen}
           aiOfflineMode={aiOfflineMode}
           onToggleAiOfflineMode={handleToggleAiOfflineMode}
+          dismissedTutorials={dismissedTutorials}
+          onResetTutorials={handleResetTutorials}
         />
       )}
 
@@ -21628,6 +21735,11 @@ export default function App() {
             setCareerProgress(cleared);
           }
         }}
+      />
+
+      <TutorialPopupModal
+        topic={activeTutorialTopicId ? TUTORIAL_TOPICS_BY_ID[activeTutorialTopicId] : null}
+        onContinue={handleContinueTutorial}
       />
     </div>
   );

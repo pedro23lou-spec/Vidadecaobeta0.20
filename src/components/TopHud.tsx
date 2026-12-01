@@ -1,9 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  BookOpen,
   Briefcase,
   Camera,
   ChevronDown,
+  ChevronRight,
   Clock,
   Coins,
   Crosshair,
@@ -30,6 +32,7 @@ import type { SoundVolumeLevel } from '../world/soundFx';
 import { GeminiApiKeyPanel } from './GeminiApiKeyPanel';
 import { useMenuOpenGuard } from '../hooks/useMenuOpenGuard';
 import { computeEarlyAbandonPayout, formatShiftRemaining } from './WorkGateModal';
+import { TUTORIAL_TOPICS, type TutorialTopicId } from '../services/tutorials';
 
 export type SimTimeScale = 0 | 1 | 2;
 
@@ -88,6 +91,8 @@ interface TopHudProps {
   cafeteriaOpen?: boolean;
   aiOfflineMode?: boolean;
   onToggleAiOfflineMode?: () => void;
+  dismissedTutorials?: TutorialTopicId[];
+  onResetTutorials?: () => void;
 }
 
 function formatShiftCompactPill(remainingMs: number): string {
@@ -165,6 +170,8 @@ export const TopHud: React.FC<TopHudProps> = ({
   cafeteriaOpen = false,
   aiOfflineMode = false,
   onToggleAiOfflineMode,
+  dismissedTutorials = [],
+  onResetTutorials,
 }) => {
   const [clockMenuOpen, setClockMenuOpen] = useState(false);
   const [shiftMenuOpen, setShiftMenuOpen] = useState(false);
@@ -173,6 +180,9 @@ export const TopHud: React.FC<TopHudProps> = ({
   const [cameraMenuOpen, setCameraMenuOpen] = useState(false);
   const [gearMenuOpen, setGearMenuOpen] = useState(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<'general' | 'tutorials'>('general');
+  const [expandedTutorialId, setExpandedTutorialId] = useState<TutorialTopicId | null>('diary');
+  const [tutorialResetFeedback, setTutorialResetFeedback] = useState<string | null>(null);
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
   const [draftName, setDraftName] = useState(petName);
   const [saveFeedback, setSaveFeedback] = useState<{ ok: boolean; text: string } | null>(null);
@@ -795,6 +805,8 @@ export const TopHud: React.FC<TopHudProps> = ({
                 onClick={() => {
                   if (isGearMenuGuarded()) return;
                   setGearMenuOpen(false);
+                  setSettingsTab('general');
+                  setTutorialResetFeedback(null);
                   setSettingsModalOpen(true);
                 }}
                 className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-semibold text-[#2B2520] hover:bg-[#EFE8DC] transition-colors cursor-pointer text-left"
@@ -841,24 +853,189 @@ export const TopHud: React.FC<TopHudProps> = ({
           }}
         >
           <div
-            className="w-full max-w-md safe-modal-panel bg-[#FAF7F2] border border-[#DFD5C5] rounded-3xl shadow-2xl flex flex-col overflow-hidden"
+            className="w-full max-w-lg safe-modal-panel bg-[#FAF7F2] border border-[#DFD5C5] rounded-3xl shadow-2xl flex flex-col overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-[#E5DDD0] bg-[#F5EFE6] flex items-center justify-between shrink-0">
-              <h2 className="font-display font-bold text-base text-[#2B2520]">Configurações</h2>
-              <button
-                type="button"
-                onClick={() => {
-                  if (isSettingsGuarded()) return;
-                  setSettingsModalOpen(false);
-                }}
-                aria-label="Fechar configurações"
-                className="p-1.5 rounded-xl text-[#6C6054] hover:text-[#2B2520] hover:bg-[#E5DDD0]/60 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
+            <div className="px-4 sm:px-5 pt-3.5 sm:pt-4 pb-2.5 border-b border-[#E5DDD0] bg-[#F5EFE6] space-y-2.5 shrink-0">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-display font-bold text-base text-[#2B2520]">Configurações</h2>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isSettingsGuarded()) return;
+                    setSettingsModalOpen(false);
+                  }}
+                  aria-label="Fechar configurações"
+                  className="p-1.5 rounded-xl text-[#6C6054] hover:text-[#2B2520] hover:bg-[#E5DDD0]/60 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5" role="tablist" aria-label="Abas de configurações">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={settingsTab === 'general'}
+                  onClick={() => setSettingsTab('general')}
+                  className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                    settingsTab === 'general'
+                      ? 'bg-[#2B2520] text-[#FAF7F2] border-[#2B2520]'
+                      : 'bg-white text-[#4A4036] border-[#DFD5C5] hover:bg-[#EFE8DC]'
+                  }`}
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                  <span>Geral</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={settingsTab === 'tutorials'}
+                  onClick={() => {
+                    setTutorialResetFeedback(null);
+                    setSettingsTab('tutorials');
+                  }}
+                  className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                    settingsTab === 'tutorials'
+                      ? 'bg-[#2B2520] text-[#FAF7F2] border-[#2B2520]'
+                      : 'bg-white text-[#4A4036] border-[#DFD5C5] hover:bg-[#EFE8DC]'
+                  }`}
+                >
+                  <BookOpen className="w-3.5 h-3.5 shrink-0" />
+                  <span>Tutoriais</span>
+                </button>
+              </div>
             </div>
 
+            {settingsTab === 'tutorials' ? (
+              <div className="p-4 sm:p-5 space-y-3 text-xs flex-1 min-h-0 overflow-y-auto">
+                <div className="rounded-2xl bg-white border border-[#DFD5C5] p-3.5 space-y-2.5">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <h3 className="font-bold text-[#2B2520] text-[13px]">
+                        Guias Rápidos e Avisos de Tutorial
+                      </h3>
+                      <p className="text-[11px] text-[#6C6054] mt-0.5 leading-snug">
+                        Consulte como funciona cada sistema do jogo a qualquer momento ou reative os pop-ups marcados como &quot;Não exibir mais&quot;.
+                      </p>
+                    </div>
+                    <span className="px-2 py-1 rounded-lg bg-[#F5EFE6] border border-[#E5DDD0] text-[10.5px] font-bold text-[#5C5044] shrink-0">
+                      {dismissedTutorials.length > 0
+                        ? `${dismissedTutorials.length}/${TUTORIAL_TOPICS.length} ocultos`
+                        : 'Todos ativos'}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[#EFE8DC]">
+                    <span className="text-[11px] text-[#6C6054]">
+                      {dismissedTutorials.length > 0
+                        ? 'Quer rever os pop-ups ao abrir os sistemas?'
+                        : 'Todos os avisos automáticos estão habilitados.'}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={dismissedTutorials.length === 0}
+                      onClick={() => {
+                        onResetTutorials?.();
+                        setTutorialResetFeedback(
+                          'Avisos reativados! Os tutoriais voltarão a aparecer no primeiro acesso.'
+                        );
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-bold border transition-colors ${
+                        dismissedTutorials.length > 0
+                          ? 'bg-amber-600 text-white border-amber-700 hover:bg-amber-700 cursor-pointer'
+                          : 'bg-[#F5EFE6] text-[#9A8E80] border-[#E5DDD0] cursor-not-allowed'
+                      }`}
+                    >
+                      <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                      <span>Reativar Avisos</span>
+                    </button>
+                  </div>
+
+                  {tutorialResetFeedback && (
+                    <p
+                      role="status"
+                      className="rounded-xl px-3 py-2 text-[11px] font-semibold bg-emerald-50 border border-emerald-200 text-emerald-900"
+                    >
+                      {tutorialResetFeedback}
+                    </p>
+                  )}
+                </div>
+
+                <div className="space-y-2.5">
+                  {TUTORIAL_TOPICS.map((topic) => {
+                    const isExpanded = expandedTutorialId === topic.id;
+                    const isMutedTopic = dismissedTutorials.includes(topic.id);
+                    return (
+                      <div
+                        key={topic.id}
+                        className="rounded-2xl bg-white border border-[#DFD5C5] overflow-hidden"
+                      >
+                        <button
+                          type="button"
+                          aria-expanded={isExpanded}
+                          onClick={() =>
+                            setExpandedTutorialId((prev) => (prev === topic.id ? null : topic.id))
+                          }
+                          className="w-full px-3.5 py-3 flex items-center justify-between gap-2.5 text-left hover:bg-[#FAF7F2] transition-colors cursor-pointer"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span
+                              className={`w-8 h-8 rounded-xl border ${topic.accentBorder} ${topic.accentBg} flex items-center justify-center text-base shrink-0`}
+                              aria-hidden="true"
+                            >
+                              {topic.emoji}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="font-bold text-[#2B2520] text-[13px]">
+                                  {topic.title}
+                                </span>
+                                <span
+                                  className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold border ${
+                                    isMutedTopic
+                                      ? 'bg-[#F5EFE6] border-[#DFD5C5] text-[#6C6054]'
+                                      : `${topic.accentBg} ${topic.accentBorder} ${topic.accentText}`
+                                  }`}
+                                >
+                                  {isMutedTopic ? 'Pop-up oculto' : 'Pop-up ativo'}
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-[#6C6054] line-clamp-1 mt-0.5">
+                                {topic.popupSummary}
+                              </p>
+                            </div>
+                          </div>
+                          {isExpanded ? (
+                            <ChevronDown className="w-4 h-4 text-[#6C6054] shrink-0" />
+                          ) : (
+                            <ChevronRight className="w-4 h-4 text-[#6C6054] shrink-0" />
+                          )}
+                        </button>
+
+                        {isExpanded && (
+                          <div className="px-3.5 pb-3.5 pt-2 border-t border-[#EFE8DC] bg-[#FAF7F2]/70 space-y-2.5">
+                            {topic.guideSections.map((sec) => (
+                              <div
+                                key={sec.heading}
+                                className="rounded-xl bg-white border border-[#E5DDD0] px-3 py-2.5 space-y-1"
+                              >
+                                <h4 className="font-bold text-[#2B2520] text-[11.5px]">
+                                  {sec.heading}
+                                </h4>
+                                <p className="text-[11px] text-[#4A4036] leading-relaxed">
+                                  {sec.text}
+                                </p>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : (
             <div className="p-4 sm:p-5 space-y-4 text-xs flex-1 min-h-0 overflow-y-auto">
               {/* Pet Name */}
               <form onSubmit={handleSaveName} className="space-y-1.5">
@@ -1112,6 +1289,7 @@ export const TopHud: React.FC<TopHudProps> = ({
                 )}
               </div>
             </div>
+            )}
           </div>
         </div>
       )}
