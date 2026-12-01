@@ -2369,20 +2369,20 @@ export function computeDiarySleepWakeRisk(
   const t = Math.max(0, elapsedOpenSec);
   if (sleepMode === 'deep') {
     let perSecondChance = 0;
-    if (t < 1.5) {
-      perSecondChance = 0.005;
-    } else if (t < 4.5) {
-      perSecondChance = 0.015 + ((t - 1.5) / 3.0) * 0.045;
-    } else if (t < 9.0) {
-      perSecondChance = 0.06 + ((t - 4.5) / 4.5) * 0.14;
-    } else if (t < 15.0) {
-      perSecondChance = 0.2 + ((t - 9.0) / 6.0) * 0.22;
+    if (t < 4.5) {
+      perSecondChance = 0;
+    } else if (t < 14.0) {
+      perSecondChance = 0.002 + ((t - 4.5) / 9.5) * 0.008;
+    } else if (t < 25.0) {
+      perSecondChance = 0.01 + ((t - 14.0) / 11.0) * 0.035;
+    } else if (t < 36.0) {
+      perSecondChance = 0.045 + ((t - 25.0) / 11.0) * 0.085;
     } else {
-      perSecondChance = Math.min(0.55, 0.42 + (t - 15.0) * 0.025);
+      perSecondChance = Math.min(0.28, 0.13 + (t - 36.0) * 0.015);
     }
-    const tensionPct = Math.min(100, Math.round(Math.min(1, t / 13.5) * 100));
+    const tensionPct = Math.min(100, Math.round(Math.min(1, t / 36.0) * 100));
     const tier: DiarySleepRiskTier =
-      tensionPct >= 78
+      tensionPct >= 75
         ? 'critical'
         : tensionPct >= 48
           ? 'high'
@@ -2393,16 +2393,18 @@ export function computeDiarySleepWakeRisk(
   }
 
   let perSecondChance = 0;
-  if (t < 1.2) {
-    perSecondChance = 0.02;
-  } else if (t < 4.0) {
-    perSecondChance = 0.05 + ((t - 1.2) / 2.8) * 0.11;
-  } else if (t < 8.5) {
-    perSecondChance = 0.16 + ((t - 4.0) / 4.5) * 0.2;
+  if (t < 2.5) {
+    perSecondChance = 0;
+  } else if (t < 9.0) {
+    perSecondChance = 0.004 + ((t - 2.5) / 6.5) * 0.014;
+  } else if (t < 16.0) {
+    perSecondChance = 0.018 + ((t - 9.0) / 7.0) * 0.052;
+  } else if (t < 22.0) {
+    perSecondChance = 0.07 + ((t - 16.0) / 6.0) * 0.11;
   } else {
-    perSecondChance = Math.min(0.6, 0.36 + (t - 8.5) * 0.04);
+    perSecondChance = Math.min(0.35, 0.18 + (t - 22.0) * 0.02);
   }
-  const tensionPct = Math.min(100, Math.round(Math.min(1, t / 9.0) * 100));
+  const tensionPct = Math.min(100, Math.round(Math.min(1, t / 22.0) * 100));
   const tier: DiarySleepRiskTier =
     tensionPct >= 75
       ? 'critical'

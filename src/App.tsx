@@ -3038,6 +3038,7 @@ export default function App() {
   const lastDiarySneakClosedAtRef = useRef<number>(0);
   const lastDiarySleepElapsedRef = useRef<number>(0);
   const diarySleepDisturbanceBonusRef = useRef<number>(0);
+  const diaryCaughtCooldownUntilRef = useRef<number>(0);
   const [diaryLockpickOpen, setDiaryLockpickOpen] = useState(false);
   const diaryLockpickOpenRef = useRef(false);
   diaryLockpickOpenRef.current = diaryLockpickOpen;
@@ -4982,12 +4983,14 @@ export default function App() {
   }, [cancelPlacementOrSeed]);
 
   // Trigger Flagra if caught sneaking at diary:
-  // 1) Pet perceives & walks/approaches the diary/player
-  // 2) Modal auto-closes right after arrival
+  // 1) Immediately close diary UI & lock a 3s cooldown to prevent duplicate triggers
+  // 2) Pet perceives & walks/approaches the diary/player
   // 3) Close-up grumpy reaction overlay + -15 affinity penalty
   const triggerDiaryCaught = useCallback(
     (options?: { wakeFromSleep?: boolean }) => {
+      const nowMs = Date.now();
       if (diaryCaughtSeqRef.current?.active) return;
+      if (nowMs < diaryCaughtCooldownUntilRef.current) return;
       const pet = petRef.current;
       if (
         petCityLocationRef.current !== 'home' ||
@@ -4997,6 +5000,20 @@ export default function App() {
       ) {
         return;
       }
+
+      // Immediately close diary modal & clear sneak tracking so live-frame checks cannot re-fire
+      diaryCaughtCooldownUntilRef.current = nowMs + 3000;
+      diarySneakOpenedAtRef.current = 0;
+      lastDiarySleepTickAtRef.current = 0;
+      diarySleepDisturbanceBonusRef.current = 0;
+      lastDiarySneakClosedAtRef.current = 0;
+      lastDiarySleepElapsedRef.current = 0;
+      diarySneakInfoRef.current = null;
+      setDiarySneakInfo(null);
+      if (diaryModalRef.current.open) {
+        diaryModalRef.current = { ...diaryModalRef.current, open: false, phase: 'choice' };
+      }
+      setDiaryModal((prev) => (prev.open ? { ...prev, open: false, phase: 'choice' } : prev));
 
       if (pet.state === 'SLEEPING') {
         pet.sleepEndTime = undefined;
@@ -5046,7 +5063,7 @@ export default function App() {
 
       diaryCaughtSeqRef.current = {
         active: true,
-        startedAtMs: Date.now(),
+        startedAtMs: nowMs,
         goal,
         furnitureId: diaryFurn?.id ?? null,
       };
@@ -7365,7 +7382,7 @@ export default function App() {
         }
       }
 
-      // Complete Diary Flagra approach -> auto-close diary -> close-up grumpy confrontation (-15 affinity)
+      // Complete Diary Flagra approach -> close-up grumpy confrontation (-15 affinity)
       const caughtSeq = diaryCaughtSeqRef.current;
       if (caughtSeq?.active) {
         const p = petRef.current;
@@ -7374,6 +7391,7 @@ export default function App() {
         const elapsed = nowMs - caughtSeq.startedAtMs;
         if ((dist <= 44 && elapsed >= 650) || elapsed >= 1650) {
           diaryCaughtSeqRef.current = null;
+          diaryCaughtCooldownUntilRef.current = nowMs + 2800;
           setDiaryCaughtApproaching(false);
 
           const penalty = 15;
@@ -7413,7 +7431,11 @@ export default function App() {
           p.bubbleTimer = 4.6;
           triggerHudBubble(reactLine, 'speech');
 
+          diarySneakInfoRef.current = null;
           setDiarySneakInfo(null);
+          if (diaryModalRef.current.open) {
+            diaryModalRef.current = { ...diaryModalRef.current, open: false, phase: 'choice' };
+          }
           setDiaryModal((prev) => ({ ...prev, open: false, phase: 'choice' }));
           soundFx.playCaught();
           addFloatingNotice(
@@ -7454,14 +7476,16 @@ export default function App() {
         }
       }
 
-      // Live Flagra & progressive sleep-risk checks while reading secret diary
+      // Live Flagra & gradual sleep-risk checks while reading secret diary
       if (
         diaryModalRef.current.open &&
         diaryModalRef.current.phase === 'reading_sneak' &&
         diaryModalRef.current.furnitureId &&
         petCityLocationRef.current === 'home' &&
         petRef.current.state !== 'WORKING' &&
-        !activeTutorialTopicIdRef.current
+        !activeTutorialTopicIdRef.current &&
+        !diaryCaughtSeqRef.current?.active &&
+        nowMs >= diaryCaughtCooldownUntilRef.current
       ) {
         const p = petRef.current;
         const petInsideHouse = isPointInsideHouse(p.x, p.y, houseTierRef.current);
@@ -7493,7 +7517,7 @@ export default function App() {
             !prevInfo ||
             prevInfo.situation !== nextSituation ||
             prevInfo.tier !== risk.tier ||
-            Math.abs(prevInfo.tensionPct - risk.tensionPct) >= 4
+            Math.abs(prevInfo.tensionPct - risk.tensionPct) >= 2
           ) {
             setDiarySneakInfo({
               situation: nextSituation,
@@ -7503,23 +7527,29 @@ export default function App() {
             });
           }
 
-          if (!diaryCaughtSeqRef.current?.active && nowMs - lastDiarySleepTickAtRef.current >= 1000) {
+          if (nowMs - lastDiarySleepTickAtRef.current >= 2000) {
             lastDiarySleepTickAtRef.current = nowMs;
-            if (Math.random() < risk.perSecondChance) {
+            const checkWakeChance =
+              1 - Math.pow(1 - Math.max(0, Math.min(0.95, risk.perSecondChance)), 2);
+            if (checkWakeChance > 0 && Math.random() < checkWakeChance) {
               triggerDiaryCaught({ wakeFromSleep: true });
             }
           }
         } else {
           const prevInfo = diarySneakInfoRef.current;
-          if (!prevInfo || prevInfo.situation !== 'awake_inside') {
-            setDiarySneakInfo({
-              situation: 'awake_inside',
-              tensionPct: 100,
-              tier: 'critical',
-              elapsedSec: 0,
-            });
-          }
-          if (!diaryCaughtSeqRef.current?.active) {
+          const wokeUpDuringPeek =
+            prevInfo?.situation === 'sleeping_deep' || prevInfo?.situation === 'sleeping_light';
+          if (wokeUpDuringPeek) {
+            triggerDiaryCaught();
+          } else {
+            if (!prevInfo || prevInfo.situation !== 'awake_inside') {
+              setDiarySneakInfo({
+                situation: 'awake_inside',
+                tensionPct: 100,
+                tier: 'critical',
+                elapsedSec: 0,
+              });
+            }
             const diaryFurn = furnitureRef.current.find(
               (f) => f.id === diaryModalRef.current.furnitureId
             );
@@ -10135,10 +10165,10 @@ export default function App() {
       let disturbanceBonus = 0;
       if (pet.state === 'SLEEPING' && lastDiarySneakClosedAtRef.current > 0) {
         const closedAgoMs = now - lastDiarySneakClosedAtRef.current;
-        if (closedAgoMs < 6000) {
-          disturbanceBonus = Math.max(
-            0,
-            lastDiarySleepElapsedRef.current * (1 - closedAgoMs / 6000) * 0.45
+        if (closedAgoMs < 5000) {
+          disturbanceBonus = Math.min(
+            6,
+            Math.max(0, lastDiarySleepElapsedRef.current * (1 - closedAgoMs / 5000) * 0.3)
           );
         }
       }
@@ -10182,13 +10212,18 @@ export default function App() {
   const handleOpenDiaryModal = useCallback(
     (furnitureId: string) => {
       const now = Date.now();
-      if (now < modalActionCooldownUntilRef.current) return;
+      if (
+        now < modalActionCooldownUntilRef.current ||
+        now < diaryCaughtCooldownUntilRef.current ||
+        diaryCaughtSeqRef.current?.active
+      ) {
+        return;
+      }
       const item = furnitureRef.current.find(
         (f) => f.id === furnitureId && f.type === 'diary'
       );
       if (!item) return;
       modalActionCooldownUntilRef.current = now + 500;
-      diaryCaughtSeqRef.current = null;
       setDiaryCaughtApproaching(false);
 
       const pet = petRef.current;
@@ -10279,8 +10314,13 @@ export default function App() {
 
   const handleSneakReadDiary = () => {
     const now = Date.now();
-    if (now < modalActionCooldownUntilRef.current) return;
-    if (diaryCaughtSeqRef.current?.active) return;
+    if (
+      now < modalActionCooldownUntilRef.current ||
+      now < diaryCaughtCooldownUntilRef.current ||
+      diaryCaughtSeqRef.current?.active
+    ) {
+      return;
+    }
     modalActionCooldownUntilRef.current = now + 500;
     const pet = petRef.current;
     if (isPetAwayFromHomeForDiary()) {
@@ -18590,6 +18630,9 @@ export default function App() {
     lastDiarySneakClosedAtRef.current = 0;
     lastDiarySleepElapsedRef.current = 0;
     diarySleepDisturbanceBonusRef.current = 0;
+    diaryCaughtCooldownUntilRef.current = 0;
+    diaryCaughtSeqRef.current = null;
+    setDiaryCaughtApproaching(false);
     setDiaryLockpickOpen(false);
     setDiaryLockpickCooldownEndTime(0);
     diaryLockpickCooldownEndRef.current = 0;
