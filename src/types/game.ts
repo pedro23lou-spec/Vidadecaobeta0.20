@@ -486,6 +486,8 @@ export interface PetState {
   inspiration: number;
   /** 0..100 internal boredom */
   boredom: number;
+  /** 0..100 social convivencia need (100 = satisfied, < 38 = lonely) */
+  socialNeed?: number;
   /** 0..100 player-pet affinity */
   affinity: number;
   /** 0..100 residual chat resistance when affinity reaches 0 or after hostile chat */

@@ -82,7 +82,7 @@ export const SEEK_PLAYER_TARGET_ID = '__SEEK_PLAYER__';
 
 export function startPetAffectionWalk(
   pet: PetState,
-  reason: 'welcome_back' | 'low_mental'
+  reason: 'welcome_back' | 'low_mental' | 'low_social'
 ): void {
   if (pet.state === 'WORKING') return;
   pet.targetFurnitureId = SEEK_PLAYER_TARGET_ID;
@@ -100,18 +100,31 @@ export function startPetAffectionWalk(
   pet.state = 'WALKING_TO_OBJECT';
   pet.isLookingAtScreen = true;
   const pa = getPlayerAddressMeta(pet.playerName, pet.playerGender);
-  pet.bubbleText =
-    reason === 'welcome_back'
-      ? getLocalPetLine(pet, 'welcome_back')
-      : `Ei ${pa.name}... tô meio carente, vem me dar atenção?`;
-  if (reason === 'low_mental' && pet.initialTemperament === 'rabugento') {
+  if (reason === 'low_social') {
+    if (pet.initialTemperament === 'rabugento') {
+      pet.bubbleText =
+        getEvolutionStage(pet.affinity) === 'parceirao'
+          ? `Ei ${pa.partner}, tô precisando bater papo ou dar uma volta no parque...`
+          : `Ei ${pa.name}, tô mofando sem conversar com ninguém... bora sair ou ir ao parque?`;
+    } else if (pet.initialTemperament === 'intelectual') {
+      pet.bubbleText = `${pa.name}, sinto falta de uma boa conversa... que tal irmos ao parque conhecer pessoas?`;
+    } else {
+      pet.bubbleText = `Ei ${pa.name}! Tô carente de papo... vamos conversar ou ir ao parque conhecer gente?`;
+    }
+  } else {
     pet.bubbleText =
-      getEvolutionStage(pet.affinity) === 'parceirao'
-        ? `Ei ${pa.partner}, tô precisando trocar uma ideia...`
-        : `Ei ${pa.name}... não tô pedindo carinho nem nada, mas aparece aí.`;
+      reason === 'welcome_back'
+        ? getLocalPetLine(pet, 'welcome_back')
+        : `Ei ${pa.name}... tô meio carente, vem me dar atenção?`;
+    if (reason === 'low_mental' && pet.initialTemperament === 'rabugento') {
+      pet.bubbleText =
+        getEvolutionStage(pet.affinity) === 'parceirao'
+          ? `Ei ${pa.partner}, tô precisando trocar uma ideia...`
+          : `Ei ${pa.name}... não tô pedindo carinho nem nada, mas aparece aí.`;
+    }
   }
   pet.bubbleKind = 'speech';
-  pet.bubbleTimer = 4.8;
+  pet.bubbleTimer = 5.0;
 }
 
 export interface PetTickCallbacks {
@@ -187,6 +200,7 @@ export function describePetMood(pet: PetState): string {
   }
   const creatorTraits = pet.creatorTraits ?? [];
   if (pet.hunger < 35) return `${gm.hungryAdj} e dramático`;
+  if ((pet.socialNeed ?? 78) < 28) return `carente de conversa e companhia`;
   if (pet.mentalEnergy < 30) return `entediad${gm.suffixAO} querendo diversão`;
   if (pet.health < 40) return `meio sedentário e abatid${gm.suffixAO}`;
   if (pet.energy < (creatorTraits.includes('sonolento') ? 38 : 30)) {
@@ -681,6 +695,7 @@ export function stepPetSimulation(
     pet.energy = Math.max(12, pet.energy - 0.0018 * folegoFactor * dt);
     pet.hygiene = Math.max(10, (pet.hygiene ?? 100) - 0.004 * cozyHygieneFactor * dt);
     pet.mentalEnergy = Math.max(8, pet.mentalEnergy - 0.006 * folegoFactor * dt);
+    pet.socialNeed = Math.max(12, (pet.socialNeed ?? 78) - 0.004 * dt);
 
     if (!pet.workEndTime) {
       pet.workEndTime = nowMs + Math.max(1, pet.stateTimer) * 1000;
@@ -756,6 +771,16 @@ export function stepPetSimulation(
           ? 0.08
           : 0.22;
   pet.hygiene = Math.max(0, (pet.hygiene ?? 100) - hygieneDrain * cozyHygieneFactor * dt);
+
+  // Social need (convívio): drops gradually when isolated and gently erodes Diversão when low
+  const socialBoostFactor = hasHappinessBoost(pet, 'patinha_carinhosa') ? 0.8 : 1;
+  const socialDecayRate = pet.state === 'SLEEPING' ? 0.04 : 0.14 * socialBoostFactor;
+  pet.socialNeed = Math.max(0, (pet.socialNeed ?? 78) - socialDecayRate * dt);
+  if ((pet.socialNeed ?? 78) < 40 && pet.state !== 'SLEEPING') {
+    const lonelinessFunDrain = (pet.socialNeed ?? 78) < 20 ? 0.16 : 0.09;
+    pet.mentalEnergy = Math.max(0, pet.mentalEnergy - lonelinessFunDrain * dt);
+    pet.boredom = Math.min(100, pet.boredom + 0.25 * dt);
+  }
 
   // Bathroom accident when Banheiro reaches 0% (bathroomUrgency >= 100)
   if (
@@ -1846,6 +1871,31 @@ export function stepPetSimulation(
         setBubble(pet, getLocalPetLine(pet, 'hungry'), 'speech', 4.8);
       }
 
+      // Low social need (< 38%): complains asking to talk, go out, or meet people at the park
+      if ((pet.socialNeed ?? 78) < 38 && !pet.bubbleText && Math.random() < 0.025) {
+        const pa = getPlayerAddressMeta(pet.playerName, pet.playerGender);
+        const socialLines =
+          pet.initialTemperament === 'rabugento'
+            ? [
+                'Tô falando com as paredes já... bora conversar ou dar uma volta no parque?',
+                `Ei ${pa.name}, tô precisando ver gente... que tal sair e conversar com o pessoal da cidade?`,
+                'Ficar trancado sem papo cansa... vamos ao parque conhecer alguém!',
+              ]
+            : pet.initialTemperament === 'intelectual'
+              ? [
+                  'Sinto falta de trocar ideias... podemos conversar ou ir ao parque conhecer pessoas?',
+                  `${pa.name}, meu convívio social está baixo! Uma boa conversa ou passeio no parque faria bem.`,
+                  'Um pouco de diálogo ou uma ida ao parque para ver pessoas ia animar meu dia!',
+                ]
+              : [
+                  `Tô me sentindo tão sozinh${gm.suffixAO}... queria conversar com alguém ou ir ao parque conhecer pessoas!`,
+                  `Ei ${pa.name}, bora bater um papo ou sair pra conhecer gente nova no parque?`,
+                  'Tô carente de conversa! Que tal puxar assunto comigo ou passear na cidade?',
+                ];
+        const pickedLine = socialLines[Math.floor(Math.random() * socialLines.length)];
+        setBubble(pet, pickedLine, 'speech', 5.4);
+      }
+
       // Bored (< 30% Diversão): complains verbally asking for fun
       if (pet.mentalEnergy < 30 && !pet.bubbleText && Math.random() < 0.024) {
         setBubble(
@@ -1944,15 +1994,18 @@ export function stepPetSimulation(
         }
       }
 
-      // Priority 3.5: Proactive affectionate walk-up when Mental < 40%
+      // Priority 3.5: Proactive affectionate walk-up when Social < 32% or Mental < 40%
       if (
-        pet.mentalEnergy < 40 &&
+        ((pet.socialNeed ?? 78) < 32 || pet.mentalEnergy < 40) &&
         pet.affectionSeekCooldown <= 0 &&
         pet.affinity >= 26 &&
         pet.hunger >= 35 &&
         pet.energy >= 30
       ) {
-        startPetAffectionWalk(pet, 'low_mental');
+        startPetAffectionWalk(
+          pet,
+          (pet.socialNeed ?? 78) < 32 ? 'low_social' : 'low_mental'
+        );
         return;
       }
 
@@ -2601,7 +2654,16 @@ export function buildContextualConversationLine(
     };
   }
 
-  // 8. Low fun / boredom
+  // 8. Low social need or low fun / boredom
+  if ((pet.socialNeed ?? 78) < 36) {
+    const socialVal = Math.round(pet.socialNeed ?? 0);
+    const raw = `Tô sentindo falta de conversar (${socialVal}% Social)... bora bater um papo, sair ou ir ao parque conhecer pessoas? 💬🌳`;
+    return {
+      text: applySubtleTraitFlavor(raw, dominant?.id, pet, ctx),
+      tag: 'lonely_social',
+    };
+  }
+
   if (pet.mentalEnergy < 32) {
     const raw = `Tô com um pouquinho de tédio (${Math.round(pet.mentalEnergy)}% Diversão)... bora jogar algo, ver TV ou passear no parque?`;
     return {
@@ -3630,6 +3692,17 @@ export function applyResidentSocialOutcomeToPet(
       0,
       Math.min(100, pet.mentalEnergy + params.petMentalDelta)
     );
+  }
+
+  const socialGain = params.curtirADoisAccepted
+    ? 22
+    : params.tone === 'hostile'
+      ? params.petAffinityDelta < 0
+        ? 0
+        : 4
+      : 14;
+  if (socialGain > 0) {
+    pet.socialNeed = Math.min(100, (pet.socialNeed ?? 78) + socialGain);
   }
 
   if (params.petAffinityDelta > 0) {

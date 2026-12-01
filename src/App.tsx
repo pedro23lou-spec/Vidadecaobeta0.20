@@ -890,6 +890,7 @@ function createDefaultPet(
     inspiration: 45,
     boredom: 22,
     affinity: 52,
+    socialNeed: 78,
     chatResistance: 0,
     lastDiaryCaughtAt: undefined,
     diaryApologyEligible: false,
@@ -1267,6 +1268,10 @@ function loadStoredPet(): PetState {
         typeof parsed.affinity === 'number'
           ? Math.max(0, Math.min(100, parsed.affinity))
           : fallback.affinity,
+      socialNeed:
+        typeof parsed.socialNeed === 'number'
+          ? Math.max(0, Math.min(100, parsed.socialNeed))
+          : fallback.socialNeed ?? 78,
       chatResistance:
         typeof parsed.chatResistance === 'number'
           ? Math.max(0, Math.min(100, parsed.chatResistance))
@@ -2296,6 +2301,7 @@ export default function App() {
     health: petRef.current.health,
     inspiration: petRef.current.inspiration,
     affinity: petRef.current.affinity,
+    socialNeed: petRef.current.socialNeed ?? 78,
     chatResistance: petRef.current.chatResistance ?? 0,
     diaryApologyStatus: getPetDiaryApologyMeta(petRef.current).status,
     diaryApologyBlockedUntil: getPetDiaryApologyMeta(petRef.current).blockedUntil,
@@ -2321,6 +2327,7 @@ export default function App() {
     activeWorkLabel: petRef.current.activeWorkLabel,
     grumpyTimer: petRef.current.grumpyTimer,
     embarrassedTimer: petRef.current.embarrassedTimer ?? 0,
+    recentEvents: [...petRef.current.recentEvents],
     shortTermMemories: sanitizeShortTermMemories(
       petRef.current.shortTermMemories
     ) as ShortTermMemoryItem[],
@@ -3740,6 +3747,7 @@ export default function App() {
           inspiration: p.inspiration,
           boredom: p.boredom,
           affinity: p.affinity,
+          socialNeed: p.socialNeed ?? 78,
           bathroomUrgency: p.bathroomUrgency ?? 12,
           workCount: p.workCount,
           neglectCount: p.neglectCount,
@@ -4685,6 +4693,11 @@ export default function App() {
           pet.mentalEnergy,
           effectiveNeedHours * 3.5 * folegoOfflineFactor
         );
+        const socialOfflineFactor = hasHappinessBoost(pet, 'patinha_carinhosa') ? 0.8 : 1;
+        pet.socialNeed = applyFloorDecay(
+          pet.socialNeed ?? 78,
+          effectiveNeedHours * 3.0 * socialOfflineFactor
+        );
         pet.bathroomUrgency = Math.min(
           88,
           (pet.bathroomUrgency ?? 12) + effectiveNeedHours * 8 * estomagoOfflineFactor
@@ -4749,6 +4762,7 @@ export default function App() {
         health: pet.health,
         inspiration: pet.inspiration,
         affinity: pet.affinity,
+        socialNeed: pet.socialNeed ?? 78,
         chatResistance: pet.chatResistance ?? 0,
         diaryApologyStatus: getPetDiaryApologyMeta(pet, now).status,
         diaryApologyBlockedUntil: getPetDiaryApologyMeta(pet, now).blockedUntil,
@@ -4773,6 +4787,7 @@ export default function App() {
         activeWorkLabel: pet.activeWorkLabel,
         grumpyTimer: pet.grumpyTimer,
         embarrassedTimer: pet.embarrassedTimer ?? 0,
+        recentEvents: [...pet.recentEvents],
         shortTermMemories: sanitizeShortTermMemories(pet.shortTermMemories),
       });
 
@@ -6518,19 +6533,22 @@ export default function App() {
             '#DC2626'
           );
         }
+        pet.socialNeed = Math.min(100, (pet.socialNeed ?? 78) + (affDelta >= 0 ? 14 : 4));
         const updatedApologyMeta = getPetDiaryApologyMeta(pet, Date.now());
+        pushPetMemory(pet, `Conversei ${paChatMem.withPlayer} sobre: "${text.slice(0, 50)}"`);
         setHudStats((prev) => ({
           ...prev,
           affinity: pet.affinity,
+          socialNeed: pet.socialNeed ?? 78,
           chatResistance: pet.chatResistance ?? 0,
           diaryApologyStatus: updatedApologyMeta.status,
           diaryApologyBlockedUntil: updatedApologyMeta.blockedUntil,
           grumpyTimer: pet.grumpyTimer,
           personalityCounters: sanitizePersonalityCounters(pet.personalityCounters),
+          recentEvents: [...pet.recentEvents],
         }));
         persistPetSnapshot(pet);
         pet.pendingDiaryEntry = true;
-        pushPetMemory(pet, `Conversei ${paChatMem.withPlayer} sobre: "${text.slice(0, 50)}"`);
 
         pet.bubbleText =
           replyText.length > 72 ? `${replyText.slice(0, 69)}...` : replyText;
@@ -7639,6 +7657,7 @@ export default function App() {
           health: p.health,
           inspiration: p.inspiration,
           affinity: p.affinity,
+          socialNeed: p.socialNeed ?? 78,
           chatResistance: p.chatResistance ?? 0,
           diaryApologyStatus: getPetDiaryApologyMeta(p, nowMs).status,
           diaryApologyBlockedUntil: getPetDiaryApologyMeta(p, nowMs).blockedUntil,
@@ -7663,6 +7682,7 @@ export default function App() {
           activeWorkLabel: p.activeWorkLabel,
           grumpyTimer: p.grumpyTimer,
           embarrassedTimer: p.embarrassedTimer ?? 0,
+          recentEvents: [...p.recentEvents],
           shortTermMemories: sanitizeShortTermMemories(p.shortTermMemories),
         });
       }
@@ -8169,6 +8189,7 @@ export default function App() {
 
       const affGain = applyAffinityGain(pet, 2, true);
       pet.mentalEnergy = Math.min(100, pet.mentalEnergy + 4);
+      pet.socialNeed = Math.min(100, (pet.socialNeed ?? 78) + 8);
       applyTraitGain(pet, 'carinhoso', 1);
       incrementPersonalityCounter(pet, 'affectionAndCare', 1);
       if (pet.grumpyTimer > 0) {
@@ -8187,6 +8208,8 @@ export default function App() {
         ...prev,
         affinity: pet.affinity,
         mentalEnergy: pet.mentalEnergy,
+        socialNeed: pet.socialNeed ?? 78,
+        recentEvents: [...pet.recentEvents],
       }));
     },
     [addFloatingNotice, applyAffinityGain, applyTraitGain, completeWish, spawnHeartBurst]
@@ -8268,6 +8291,7 @@ export default function App() {
       );
       addFloatingNotice(pet.x, pet.y - 34, `+${actualGain} Afinidade · +6 Diversão`, '#D97706');
     }
+    pet.socialNeed = Math.min(100, (pet.socialNeed ?? 78) + 10);
     completeWish('praise_pet');
 
     setHudStats((prev) => ({
@@ -8275,6 +8299,8 @@ export default function App() {
       affinity: pet.affinity,
       mentalEnergy: pet.mentalEnergy,
       inspiration: pet.inspiration,
+      socialNeed: pet.socialNeed ?? 78,
+      recentEvents: [...pet.recentEvents],
     }));
   }, [addFloatingNotice, applyAffinityGain, applyTraitGain, completeWish, spawnParticleBurst]);
 
@@ -9909,6 +9935,7 @@ export default function App() {
     }
     const affGain = applyAffinityGain(pet, active.rewardAffinity);
     pet.mentalEnergy = Math.min(100, pet.mentalEnergy + 10);
+    pet.socialNeed = Math.min(100, (pet.socialNeed ?? 78) + 16);
     pet.happyEyesTimer = Math.max(pet.happyEyesTimer, 2.2);
     const petReply = buildPhoneCallPetReply(active, pet);
     pet.bubbleText = petReply;
@@ -9934,8 +9961,10 @@ export default function App() {
     setHudStats((prev) => ({
       ...prev,
       mentalEnergy: pet.mentalEnergy,
+      socialNeed: pet.socialNeed ?? 78,
       affinity: pet.affinity,
       mood: describePetMood(pet),
+      recentEvents: [...pet.recentEvents],
     }));
     persistPetSnapshot(pet);
     const activePhone = furnitureRef.current.find(
@@ -17167,6 +17196,7 @@ export default function App() {
       health: freshPet.health,
       inspiration: freshPet.inspiration,
       affinity: freshPet.affinity,
+      socialNeed: freshPet.socialNeed ?? 78,
       chatResistance: freshPet.chatResistance ?? 0,
       diaryApologyStatus: 'none',
       diaryApologyBlockedUntil: undefined,
@@ -17191,6 +17221,7 @@ export default function App() {
       activeWorkLabel: null,
       grumpyTimer: 0,
       embarrassedTimer: 0,
+      recentEvents: [...freshPet.recentEvents],
       shortTermMemories: [],
     });
     try {
@@ -18482,6 +18513,7 @@ export default function App() {
           health: restoredPet.health,
           inspiration: restoredPet.inspiration,
           affinity: restoredPet.affinity,
+          socialNeed: restoredPet.socialNeed ?? 78,
           chatResistance: restoredPet.chatResistance ?? 0,
           diaryApologyStatus: getPetDiaryApologyMeta(restoredPet).status,
           diaryApologyBlockedUntil: getPetDiaryApologyMeta(restoredPet).blockedUntil,
@@ -18509,6 +18541,7 @@ export default function App() {
           activeWorkLabel: restoredPet.activeWorkLabel,
           grumpyTimer: restoredPet.grumpyTimer ?? 0,
           embarrassedTimer: restoredPet.embarrassedTimer ?? 0,
+          recentEvents: [...restoredPet.recentEvents],
           shortTermMemories: sanitizeShortTermMemories(restoredPet.shortTermMemories),
         });
 
@@ -18968,9 +19001,11 @@ export default function App() {
           setHudStats((prev) => ({
             ...prev,
             mentalEnergy: pet.mentalEnergy,
+            socialNeed: pet.socialNeed ?? 78,
             affinity: pet.affinity,
             grumpyTimer: pet.grumpyTimer ?? 0,
             mood: describePetMood(pet),
+            recentEvents: [...pet.recentEvents],
           }));
           persistPetSnapshot(pet);
           triggerHudBubble(`💢 ${res.resident.name}: "${res.speechLine}"`, 'speech');
@@ -18999,6 +19034,7 @@ export default function App() {
       }
       pet.secondsWithoutAttention = 0;
       pet.happyEyesTimer = Math.max(pet.happyEyesTimer, 1.8);
+      pet.socialNeed = Math.min(100, (pet.socialNeed ?? 78) + (res.firstContact ? 16 : 12));
       if (res.firstContact) {
         pet.mentalEnergy = Math.min(100, pet.mentalEnergy + 4);
       }
@@ -19012,6 +19048,7 @@ export default function App() {
       setHudStats((prev) => ({
         ...prev,
         mentalEnergy: pet.mentalEnergy,
+        socialNeed: pet.socialNeed ?? 78,
         mood: describePetMood(pet),
       }));
       persistPetSnapshot(pet);
@@ -19053,6 +19090,7 @@ export default function App() {
       pet.secondsWithoutAttention = 0;
       pet.hunger = Math.min(100, pet.hunger + item.hungerGain);
       pet.mentalEnergy = Math.min(100, pet.mentalEnergy + item.mentalGain);
+      pet.socialNeed = Math.min(100, (pet.socialNeed ?? 78) + 10);
       pet.inspiration = Math.min(100, pet.inspiration + item.inspirationGain);
       pet.happinessPoints = (pet.happinessPoints ?? 0) + item.happinessGain;
       pet.lifetimeHappinessPoints =
@@ -19082,6 +19120,7 @@ export default function App() {
         ...prev,
         hunger: pet.hunger,
         mentalEnergy: pet.mentalEnergy,
+        socialNeed: pet.socialNeed ?? 78,
         inspiration: pet.inspiration,
         happinessPoints: pet.happinessPoints ?? 0,
         unlockedHappinessRewards: [...(pet.unlockedHappinessRewards ?? [])],
@@ -19143,9 +19182,11 @@ export default function App() {
             setHudStats((prev) => ({
               ...prev,
               mentalEnergy: pet.mentalEnergy,
+              socialNeed: pet.socialNeed ?? 78,
               affinity: pet.affinity,
               grumpyTimer: pet.grumpyTimer ?? 0,
               mood: describePetMood(pet),
+              recentEvents: [...pet.recentEvents],
             }));
             persistPetSnapshot(pet);
             triggerHudBubble(`💢 ${res.resident.name}: "${res.speechLine}"`, 'speech');
@@ -19228,6 +19269,7 @@ export default function App() {
       setHudStats((prev) => ({
         ...prev,
         mentalEnergy: pet.mentalEnergy,
+        socialNeed: pet.socialNeed ?? 78,
         energy: pet.energy,
         affinity: pet.affinity,
         happinessPoints: pet.happinessPoints ?? 0,
@@ -19235,6 +19277,7 @@ export default function App() {
         traits: { ...pet.traits },
         grumpyTimer: pet.grumpyTimer ?? 0,
         mood: describePetMood(pet),
+        recentEvents: [...pet.recentEvents],
       }));
       persistPetSnapshot(pet);
 
@@ -19292,16 +19335,23 @@ export default function App() {
       switchActiveScene('park');
       completeWish('park_outing');
 
+      pet.socialNeed = Math.min(100, (pet.socialNeed ?? 78) + 10);
       soundFx.playCheer();
       const msg =
         mode === 'date'
           ? `💘 ${target.name} aceitou seu convite para um Encontro no Parque!`
           : `🎉 ${target.name} topou dar um Rolê no Parque com vocês!`;
       triggerHudBubble(msg, 'speech');
+      setHudStats((prev) => ({
+        ...prev,
+        socialNeed: pet.socialNeed ?? 78,
+        mood: describePetMood(pet),
+      }));
+      persistPetSnapshot(pet);
 
       return { ok: true, message: msg };
     },
-    [completeWish, triggerHudBubble]
+    [completeWish, persistPetSnapshot, triggerHudBubble]
   );
 
   const handleInviteCohabitation = useCallback(
@@ -19338,6 +19388,7 @@ export default function App() {
       };
       pet.secondsWithoutAttention = 0;
       pet.mentalEnergy = Math.min(100, pet.mentalEnergy + 18);
+      pet.socialNeed = Math.min(100, (pet.socialNeed ?? 78) + 24);
       pet.happyEyesTimer = Math.max(pet.happyEyesTimer, 3.5);
       applyAffinityGain(pet, 4);
       soundFx.playCheer();
@@ -19350,8 +19401,10 @@ export default function App() {
       setHudStats((prev) => ({
         ...prev,
         mentalEnergy: pet.mentalEnergy,
+        socialNeed: pet.socialNeed ?? 78,
         affinity: pet.affinity,
         mood: describePetMood(pet),
+        recentEvents: [...pet.recentEvents],
       }));
       persistPetSnapshot(pet);
 
@@ -19447,6 +19500,7 @@ export default function App() {
       setCityResidents(res.nextState);
 
       pet.secondsWithoutAttention = 0;
+      pet.socialNeed = Math.min(100, (pet.socialNeed ?? 78) + 18);
       pet.happyEyesTimer = Math.max(pet.happyEyesTimer, 2.5);
       applyAffinityGain(pet, res.affinityGain);
 
@@ -19483,6 +19537,7 @@ export default function App() {
         hunger: pet.hunger,
         energy: pet.energy,
         mentalEnergy: pet.mentalEnergy,
+        socialNeed: pet.socialNeed ?? 78,
         health: pet.health,
         happinessPoints: pet.happinessPoints ?? 0,
         unlockedHappinessRewards: [...(pet.unlockedHappinessRewards ?? [])],
@@ -19519,6 +19574,7 @@ export default function App() {
     setActiveParkOuting(null);
 
     applyAffinityGain(pet, 2);
+    pet.socialNeed = Math.min(100, (pet.socialNeed ?? 78) + 12);
     completeWish('park_outing');
     soundFx.playPlace();
     if (done.unlockedMilestone) {
@@ -19545,6 +19601,7 @@ export default function App() {
     setHudStats((prev) => ({
       ...prev,
       affinity: pet.affinity,
+      socialNeed: pet.socialNeed ?? 78,
       mood: describePetMood(pet),
     }));
     persistPetSnapshot(pet);
@@ -19625,6 +19682,9 @@ export default function App() {
       if (result.petAffinityDelta > 0) {
         applyAffinityGain(pet, result.petAffinityDelta);
       }
+      if (result.answered) {
+        pet.socialNeed = Math.min(100, (pet.socialNeed ?? 78) + (result.accepted ? 14 : 6));
+      }
       if (result.accepted) {
         soundFx.playCheer();
         pet.happyEyesTimer = Math.max(pet.happyEyesTimer, 2.2);
@@ -19634,6 +19694,7 @@ export default function App() {
       setHudStats((prev) => ({
         ...prev,
         mentalEnergy: pet.mentalEnergy,
+        socialNeed: pet.socialNeed ?? 78,
         affinity: pet.affinity,
         mood: describePetMood(pet),
       }));
@@ -19662,6 +19723,9 @@ export default function App() {
       }
       if (result.petAffinityDelta > 0) {
         applyAffinityGain(pet, result.petAffinityDelta);
+      }
+      if (result.answered) {
+        pet.socialNeed = Math.min(100, (pet.socialNeed ?? 78) + (result.accepted ? 18 : 6));
       }
       if (result.answered && result.accepted && result.resident) {
         const visitorState: HomeVisitorState = {
@@ -19695,6 +19759,7 @@ export default function App() {
       setHudStats((prev) => ({
         ...prev,
         mentalEnergy: pet.mentalEnergy,
+        socialNeed: pet.socialNeed ?? 78,
         affinity: pet.affinity,
         mood: describePetMood(pet),
       }));
@@ -20790,6 +20855,7 @@ export default function App() {
         creatorTraits={hudStats.creatorTraits}
         mood={hudStats.mood}
         affinity={hudStats.affinity}
+        socialNeed={hudStats.socialNeed}
         inspiration={hudStats.inspiration}
         houseComfort={houseComfort}
         traits={hudStats.traits}
@@ -20810,6 +20876,7 @@ export default function App() {
         completedBooksCount={completedBooksCount}
         achievementsUnlockedCount={achievementsUnlockedCount}
         achievementsTotalCount={ACHIEVEMENT_CATALOG.length}
+        recentEvents={hudStats.recentEvents}
         shortTermMemories={hudStats.shortTermMemories}
         petMemoryEngine={petMemoryEngine}
         careerProgress={careerProgress}

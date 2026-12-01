@@ -1,5 +1,19 @@
-import React, { useEffect, useState } from 'react';
-import { Award, Briefcase, Frame, Heart, Home, Palette, Pencil, Star, X } from 'lucide-react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  Activity,
+  Award,
+  Briefcase,
+  Frame,
+  Heart,
+  Home,
+  LayoutGrid,
+  Palette,
+  Pencil,
+  Sparkles,
+  Star,
+  Users,
+  X,
+} from 'lucide-react';
 import type {
   AccessoryStyle,
   CareerProgressState,
@@ -44,6 +58,8 @@ import { ACCESSORY_LABELS } from '../world/mapData';
 import { PetPortrait } from './PetPortrait';
 import { useMenuOpenGuard } from '../hooks/useMenuOpenGuard';
 
+type ProfileTabId = 'summary' | 'traits' | 'career' | 'activity';
+
 interface PetProfileModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -59,6 +75,7 @@ interface PetProfileModalProps {
   mood: string;
   affinity: number;
   inspiration: number;
+  socialNeed?: number;
   houseComfort?: HouseComfortSummary;
   traits: PetTraits;
   personalityCounters?: PetPersonalityCounters;
@@ -79,6 +96,7 @@ interface PetProfileModalProps {
   achievementsUnlockedCount?: number;
   achievementsTotalCount?: number;
   onOpenAchievements?: () => void;
+  recentEvents?: string[];
   shortTermMemories?: ShortTermMemoryItem[];
   petMemoryEngine?: PetMemoryEngineState;
   careerProgress?: CareerProgressState;
@@ -98,11 +116,60 @@ const TRAIT_META: Array<{ key: TraitKey; label: string }> = [
 
 const PROFILE_QUICK_AGE_OPTIONS = [1, 2, 5, 10, 18, 30];
 
+const PROFILE_TABS: Array<{
+  id: ProfileTabId;
+  label: string;
+  Icon: React.FC<{ className?: string }>;
+}> = [
+  { id: 'summary', label: 'Resumo', Icon: LayoutGrid },
+  { id: 'traits', label: 'Traços e Habilidades', Icon: Sparkles },
+  { id: 'career', label: 'Carreira', Icon: Briefcase },
+  { id: 'activity', label: 'Atividade', Icon: Activity },
+];
+
 function getAffinityLabel(affinity: number): string {
   if (affinity >= 80) return 'Melhor Amigo';
   if (affinity >= 60) return 'Confiança Alta';
   if (affinity >= 40) return 'Amigável';
   return 'Emburrado';
+}
+
+function getSocialNeedMeta(socialNeed: number): {
+  label: string;
+  barColor: string;
+  badgeClass: string;
+  hint: string;
+} {
+  if (socialNeed >= 70) {
+    return {
+      label: 'Satisfeito',
+      barColor: 'bg-violet-500',
+      badgeClass: 'bg-violet-50 text-violet-900 border-violet-200',
+      hint: 'Bem acompanhado! Conversar, ligar, passear ou falar com moradores mantém o convívio em alta.',
+    };
+  }
+  if (socialNeed >= 40) {
+    return {
+      label: 'Equilibrado',
+      barColor: 'bg-indigo-500',
+      badgeClass: 'bg-indigo-50 text-indigo-900 border-indigo-200',
+      hint: 'Um bate-papo no chat, ligação ou ida ao parque ajuda a evitar que a carência bata.',
+    };
+  }
+  if (socialNeed >= 20) {
+    return {
+      label: 'Carente de papo',
+      barColor: 'bg-amber-500',
+      badgeClass: 'bg-amber-50 text-amber-900 border-amber-300',
+      hint: 'Sentindo falta de convívio! A Diversão cai aos poucos até conversar, sair ou visitar o parque.',
+    };
+  }
+  return {
+    label: 'Solitário',
+    barColor: 'bg-rose-500',
+    badgeClass: 'bg-rose-50 text-rose-900 border-rose-300',
+    hint: 'Muito tempo sem interação social! Converse com seu pet ou leve-o ao parque para conhecer pessoas.',
+  };
 }
 
 export const PetProfileModal: React.FC<PetProfileModalProps> = ({
@@ -120,6 +187,7 @@ export const PetProfileModal: React.FC<PetProfileModalProps> = ({
   mood,
   affinity,
   inspiration,
+  socialNeed = 78,
   houseComfort,
   traits,
   personalityCounters,
@@ -140,6 +208,7 @@ export const PetProfileModal: React.FC<PetProfileModalProps> = ({
   achievementsUnlockedCount = 0,
   achievementsTotalCount = 0,
   onOpenAchievements,
+  recentEvents = [],
   shortTermMemories = [],
   petMemoryEngine,
   careerProgress,
@@ -151,8 +220,10 @@ export const PetProfileModal: React.FC<PetProfileModalProps> = ({
   const [draftAgeInput, setDraftAgeInput] = useState(() =>
     String(typeof age === 'number' && Number.isFinite(age) ? Math.max(1, Math.round(age)) : 2)
   );
-  const [activeTab, setActiveTab] = useState<'all' | 'career'>('all');
+  const [activeTab, setActiveTab] = useState<ProfileTabId>('summary');
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const contentRef = useRef<HTMLDivElement | null>(null);
+  const activityFeedRef = useRef<HTMLDivElement | null>(null);
   const { guard } = useMenuOpenGuard(isOpen);
 
   useEffect(() => {
@@ -168,16 +239,38 @@ export const PetProfileModal: React.FC<PetProfileModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) return;
-    setActiveTab('all');
+    setActiveTab('summary');
     setNowMs(Date.now());
     const id = window.setInterval(() => setNowMs(Date.now()), 10000);
     return () => window.clearInterval(id);
   }, [isOpen]);
 
+  const resetScrollToTop = useCallback(() => {
+    if (contentRef.current) {
+      contentRef.current.scrollTop = 0;
+      contentRef.current.scrollTo?.({ top: 0, behavior: 'auto' });
+    }
+    if (activityFeedRef.current) {
+      activityFeedRef.current.scrollTop = 0;
+      activityFeedRef.current.scrollTo?.({ top: 0, behavior: 'auto' });
+    }
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!isOpen) return;
+    resetScrollToTop();
+    const rafId = window.requestAnimationFrame(() => {
+      resetScrollToTop();
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [isOpen, activeTab, resetScrollToTop]);
+
   if (!isOpen) return null;
 
   const affinityRounded = Math.round(affinity);
   const inspirationRounded = Math.round(Math.max(0, Math.min(100, inspiration)));
+  const socialNeedRounded = Math.round(Math.max(0, Math.min(100, socialNeed)));
+  const socialMeta = getSocialNeedMeta(socialNeedRounded);
   const career = getCareerLevelInfo(careerXp);
   const acquiredTraits = getAcquiredPersonalityTraits({
     traits,
@@ -227,6 +320,9 @@ export const PetProfileModal: React.FC<PetProfileModalProps> = ({
     setEditingAge(false);
   };
 
+  const totalActivityCount =
+    recentEvents.length + shortTermMemories.length + (petMemoryEngine?.facts.length ?? 0);
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center safe-modal-backdrop bg-[#1B1612]/65 backdrop-blur-xs"
@@ -239,7 +335,7 @@ export const PetProfileModal: React.FC<PetProfileModalProps> = ({
         className="w-full max-w-2xl safe-modal-panel bg-[#FAF7F2] border border-[#DFD5C5] rounded-3xl shadow-2xl flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Header with Portrait + Name + Dedicated Action Row */}
+        {/* Clean Header: Avatar, Name, Gender, Age, Current Mood, Quick Access to Achievements & Gallery */}
         <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-[#E5DDD0] bg-[#F5EFE6] space-y-3 shrink-0">
           <div className="flex items-start justify-between gap-2.5">
             <div className="flex items-start sm:items-center gap-3 sm:gap-3.5 min-w-0 flex-1">
@@ -369,7 +465,7 @@ export const PetProfileModal: React.FC<PetProfileModalProps> = ({
 
         {/* Inline Free Age Editor */}
         {editingAge && onChangePetAge && (
-          <div className="px-5 py-3.5 border-b border-[#E5DDD0] bg-[#FAF7F2] space-y-2.5">
+          <div className="px-4 sm:px-5 py-3.5 border-b border-[#E5DDD0] bg-[#FAF7F2] space-y-2.5 shrink-0">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label htmlFor="profile-pet-age-input" className="text-xs font-bold text-[#2B2520]">
                 Editar Idade de {petName} (livre, sem limite máximo)
@@ -434,570 +530,720 @@ export const PetProfileModal: React.FC<PetProfileModalProps> = ({
           </div>
         )}
 
-        {/* Profile Section Tabs */}
-        <div className="px-4 sm:px-5 py-2 border-b border-[#E5DDD0] bg-[#FAF7F2] flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={guard(() => setActiveTab('all'))}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
-              activeTab === 'all'
-                ? 'bg-[#2B2520] text-[#FAF7F2]'
-                : 'bg-[#EFE8DC] text-[#5C5044] hover:bg-[#E5DDD0]'
-            }`}
-          >
-            🐾 Visão Geral
-          </button>
-          <button
-            type="button"
-            onClick={guard(() => setActiveTab('career'))}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
-              activeTab === 'career'
-                ? 'bg-amber-700 text-white'
-                : 'bg-[#EFE8DC] text-[#5C5044] hover:bg-[#E5DDD0]'
-            }`}
-          >
-            <Briefcase className="w-3.5 h-3.5" />
-            <span>Carreira</span>
-          </button>
+        {/* 4 Profile Section Tabs */}
+        <div
+          role="tablist"
+          aria-label="Seções do perfil do pet"
+          className="px-4 sm:px-5 py-2.5 border-b border-[#E5DDD0] bg-[#FAF7F2] grid grid-cols-2 sm:grid-cols-4 gap-1.5 shrink-0"
+        >
+          {PROFILE_TABS.map((tab) => {
+            const selected = activeTab === tab.id;
+            const TabIcon = tab.Icon;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                onClick={guard(() => setActiveTab(tab.id))}
+                className={`px-2.5 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 border truncate ${
+                  selected
+                    ? 'bg-[#2B2520] text-[#FAF7F2] border-[#2B2520] shadow-xs'
+                    : 'bg-[#EFE8DC] text-[#5C5044] border-[#E5DDD0] hover:bg-[#E5DDD0]'
+                }`}
+              >
+                <TabIcon className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{tab.label}</span>
+              </button>
+            );
+          })}
         </div>
 
         {/* Scrollable Profile Content */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-5">
-          {activeTab === 'all' && (
-            <>
-          {/* Affinity & Evolution */}
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-xs font-semibold gap-3">
-              <span className="inline-flex items-center gap-1.5 text-[#2B2520] min-w-0">
-                <Heart className="w-4 h-4 text-rose-600 shrink-0" />
-                <span className="truncate">
-                  {getEvolutionLabel(affinityRounded, initialTemperament, gender)} ·{' '}
-                  {getAffinityLabel(affinityRounded)}
-                </span>
-              </span>
-              <span className="tabular-nums font-bold text-[#2B2520] shrink-0">
-                {affinityRounded}/100
-              </span>
-            </div>
-            <div className="h-2 w-full bg-[#E5DDD0] rounded-full overflow-hidden">
-              <div
-                className="h-full bg-rose-500 rounded-full transition-all duration-300"
-                style={{ width: `${Math.max(4, Math.min(100, affinityRounded))}%` }}
-              />
-            </div>
-          </div>
-
-          {/* Inspiration (moved from main HUD) */}
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-xs font-semibold gap-3">
-              <span className="inline-flex items-center gap-1.5 text-[#2B2520] min-w-0">
-                <Palette className="w-4 h-4 text-amber-600 shrink-0" />
-                <span className="truncate">Inspiração Criativa</span>
-              </span>
-              <span className="tabular-nums font-bold text-[#2B2520] shrink-0">
-                {inspirationRounded}/100
-              </span>
-            </div>
-            <div className="h-2 w-full bg-[#E5DDD0] rounded-full overflow-hidden">
-              <div
-                className="h-full bg-amber-500 rounded-full transition-all duration-300"
-                style={{ width: `${Math.max(4, Math.min(100, inspirationRounded))}%` }}
-              />
-            </div>
-          </div>
-
-          {houseComfort && (
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-xs font-semibold gap-3">
-                <span className="inline-flex items-center gap-1.5 text-[#2B2520] min-w-0">
-                  <Home className="w-4 h-4 text-emerald-700 shrink-0" />
-                  <span className="truncate">Aconchego da Casa · {houseComfort.label}</span>
-                </span>
-                <span className="tabular-nums font-bold text-[#2B2520] shrink-0">
-                  {houseComfort.score}/100
-                  {houseComfort.drainReductionPct > 0
-                    ? ` (-${houseComfort.drainReductionPct}% queda)`
-                    : ''}
-                </span>
-              </div>
-              <div className="h-2 w-full bg-[#E5DDD0] rounded-full overflow-hidden">
-                <div
-                  className="h-full bg-emerald-600 rounded-full transition-all duration-300"
-                  style={{ width: `${Math.max(4, Math.min(100, houseComfort.score))}%` }}
-                />
-              </div>
-            </div>
-          )}
-
-          {/* Traits & Acquired Personality */}
-          <div className="pt-3 border-t border-[#E5DDD0] space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-xs font-bold text-[#2B2520]">Personalidade &amp; Traços</h3>
-              {unlockedAcquiredTraits.length > 0 && (
-                <span className="text-[11px] font-semibold text-amber-800">
-                  {unlockedAcquiredTraits.length} traço(s) adquirido(s)
-                </span>
-              )}
-            </div>
-
-            {creatorTraits.length > 0 && (
-              <div className="rounded-xl bg-[#F5EFE6]/90 border border-[#DFD5C5] px-3 py-2 text-xs text-[#3D352E] space-y-1">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-bold text-[#2B2520]">
-                    {petTypeLabel || getTemperamentLabel(initialTemperament)}
-                  </span>
-                  <span className="text-[11px] font-semibold text-amber-800 tabular-nums">
-                    {creatorTraits.length} traços de origem
-                  </span>
-                </div>
-                <p className="text-[11px] text-[#5C5044] leading-relaxed">
-                  {getCreatorTraitLabels(creatorTraits).join(' · ')}
-                </p>
-              </div>
-            )}
-
-            <div className="space-y-2">
-              <div className="text-[11px] font-semibold text-[#6C6054]">
-                Traços adquiridos pelas suas ações (influenciam o tom das falas)
-              </div>
-
-              {unlockedAcquiredTraits.length > 0 ? (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {unlockedAcquiredTraits.map((trait) => (
-                    <div
-                      key={trait.id}
-                      className={`rounded-xl px-3 py-2 border text-xs ${
-                        trait.dominant
-                          ? 'bg-amber-50 border-amber-300 text-[#2B2520]'
-                          : 'bg-white border-[#E5DDD0] text-[#2B2520]'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-1.5">
-                        <span className="font-bold">
-                          {trait.emoji} {trait.label}
-                        </span>
-                        {trait.dominant && (
-                          <span className="px-1.5 py-0.5 rounded-md bg-amber-600 text-white text-[10px] font-bold">
-                            Dominante
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-[11px] text-[#5C5044] mt-0.5 leading-snug">
-                        {trait.description}
-                      </p>
-                      <p className="text-[10px] text-[#7A6E61] mt-1">
-                        Como desenvolver: {trait.hint}
-                      </p>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div className="bg-white border border-dashed border-[#DFD5C5] rounded-xl px-3 py-2 text-[11px] text-[#6C6054]">
-                  Nenhum traço marcante consolidado ainda. Jogue minigames, veja TV, arrume a casa ou contemple o jardim para moldar a personalidade de {petName}.
-                </div>
-              )}
-
-              {developingTraits.length > 0 && (
-                <div className="flex flex-wrap gap-1.5 pt-0.5">
-                  {developingTraits.slice(0, 4).map((trait) => (
-                    <span
-                      key={trait.id}
-                      title={trait.description}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#F5EFE6] border border-[#E5DDD0] text-[10.5px] text-[#6C6054]"
-                    >
-                      <span>{trait.emoji}</span>
-                      <span>{trait.label}</span>
-                      <span className="text-[#9A8E80]">(em formação)</span>
+        <div
+          ref={contentRef}
+          className="flex-1 min-h-0 overflow-y-auto [overflow-anchor:none] p-4 sm:p-5"
+        >
+          <div key={activeTab} className="space-y-5 [overflow-anchor:none]">
+            {/* TAB 1: RESUMO */}
+            {activeTab === 'summary' && (
+              <>
+                {/* Social Need (Convívio) */}
+                <div className="rounded-2xl bg-white border border-[#E5DDD0] p-3.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#2B2520]">
+                      <Users className="w-4 h-4 text-violet-600 shrink-0" />
+                      <span>Necessidade Social (Convívio)</span>
                     </span>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-              {TRAIT_META.map((t) => (
-                <div
-                  key={t.key}
-                  className="bg-white border border-[#E5DDD0] rounded-xl px-2.5 py-1.5 flex items-center justify-between"
-                >
-                  <span className="text-[#5C5044]">{t.label}</span>
-                  <strong className="tabular-nums text-[#2B2520]">
-                    {Math.round(traits[t.key])}
-                  </strong>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Skills Lv 1..10 */}
-          <div className="pt-3 border-t border-[#E5DDD0] space-y-2.5">
-            <h3 className="text-xs font-bold text-[#2B2520]">Habilidades do Pet (Nível 1–10)</h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {SKILL_META.map((meta) => {
-                const info = getSkillProgress(skills[meta.key]);
-                return (
-                  <div
-                    key={meta.key}
-                    className="bg-white border border-[#E5DDD0] rounded-xl px-3 py-2 space-y-1"
-                    title={meta.description}
-                  >
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-semibold text-[#2B2520] truncate">
-                        {meta.emoji} {meta.label} ·{' '}
-                        <span className="text-[#6C6054] font-normal">
-                          Nv.{info.level} ({info.title})
-                        </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span
+                        className={`px-2 py-0.5 rounded-lg border text-[10.5px] font-bold ${socialMeta.badgeClass}`}
+                      >
+                        {socialMeta.label}
                       </span>
-                      <span className="tabular-nums text-[#5C5044] font-semibold shrink-0 ml-1">
-                        {info.isMax ? 'Mestre' : `${info.currentLevelXp}/${info.requiredForNext}`}
+                      <span className="tabular-nums text-xs font-bold text-[#2B2520]">
+                        {socialNeedRounded}/100
                       </span>
                     </div>
-                    <div className="h-1.5 w-full bg-[#E5DDD0] rounded-full overflow-hidden">
+                  </div>
+                  <div className="h-2.5 w-full bg-[#E5DDD0] rounded-full overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all duration-300 ${socialMeta.barColor}`}
+                      style={{ width: `${Math.max(4, Math.min(100, socialNeedRounded))}%` }}
+                    />
+                  </div>
+                  <p className="text-[11px] text-[#6C6054] leading-snug">{socialMeta.hint}</p>
+                </div>
+
+                {/* State & Environment Bars */}
+                <div className="rounded-2xl bg-white border border-[#E5DDD0] p-3.5 space-y-3.5">
+                  <h3 className="text-xs font-bold text-[#2B2520]">Estado &amp; Ambiente</h3>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs font-semibold gap-3">
+                      <span className="inline-flex items-center gap-1.5 text-[#2B2520] min-w-0">
+                        <Heart className="w-4 h-4 text-rose-600 shrink-0" />
+                        <span className="truncate">
+                          {getEvolutionLabel(affinityRounded, initialTemperament, gender)} ·{' '}
+                          {getAffinityLabel(affinityRounded)}
+                        </span>
+                      </span>
+                      <span className="tabular-nums font-bold text-[#2B2520] shrink-0">
+                        {affinityRounded}/100
+                      </span>
+                    </div>
+                    <div className="h-2 w-full bg-[#E5DDD0] rounded-full overflow-hidden">
                       <div
-                        className={`h-full rounded-full transition-all duration-300 ${meta.barColor}`}
-                        style={{ width: `${info.progressPct}%` }}
+                        className="h-full bg-rose-500 rounded-full transition-all duration-300"
+                        style={{ width: `${Math.max(4, Math.min(100, affinityRounded))}%` }}
                       />
                     </div>
                   </div>
-                );
-              })}
-            </div>
-          </div>
 
-          </>
-          )}
-
-          {/* Career Progress, 7-Day Mini-Calendar, Streak & Musical Instrument Mastery */}
-          {careerProgress && (
-            <div
-              className={`${
-                activeTab === 'all' ? 'pt-3 border-t border-[#E5DDD0]' : ''
-              } space-y-3`}
-            >
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <h3 className="text-xs font-bold text-[#2B2520] flex items-center gap-1.5">
-                  <Briefcase className="w-3.5 h-3.5 text-amber-700" />
-                  <span>Carreira, Frequência &amp; Domínio Musical</span>
-                </h3>
-                <span className="text-[11px] text-[#6C6054] tabular-nums">
-                  {workCount} turno(s) · 🔬 {careerProgress.scienceResearchCount} pesq. · 💻{' '}
-                  {careerProgress.techProjectCount} tech
-                </span>
-              </div>
-
-              {careerProgress.activeEmployment ? (
-                <CareerAttendanceMiniCalendar
-                  contract={careerProgress.activeEmployment}
-                  trackState={careerProgress.tracks[careerProgress.activeEmployment.trackId]}
-                  isCurrentlyWorkingOnTrack={isWorking}
-                  nowMs={nowMs}
-                  showCareerHeader
-                />
-              ) : (
-                <div className="rounded-xl bg-[#FAF7F2] border border-[#E5DDD0] px-3 py-2.5 text-[11px] text-[#6C6054]">
-                  📋 Sem emprego fixo ativo no momento. Visite um estabelecimento com vaga aberta na cidade para assinar contrato e acompanhar o calendário de 7 dias e a ofensiva!
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {Object.values(CAREER_TRACK_DEFINITIONS).map((def) => {
-                  const st = careerProgress.tracks[def.id];
-                  const prog = getTrackXpProgressSummary(def.id, st);
-                  const isActive = careerProgress.activeEmployment?.trackId === def.id;
-                  return (
-                    <div
-                      key={def.id}
-                      className={`rounded-xl px-3 py-2 space-y-1 text-[11px] border ${
-                        isActive
-                          ? 'bg-sky-50/75 border-sky-300'
-                          : 'bg-white border-[#E5DDD0]'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-bold text-[#2B2520] truncate">
-                          {def.emoji} {def.trackLabel}
-                        </span>
-                        <span className="font-bold text-amber-800 tabular-nums shrink-0">
-                          Nv.{prog.level} · {Math.round(prog.payMultiplier * 100)}%
-                        </span>
-                      </div>
-                      <div className="h-1.5 w-full bg-[#EFE8DC] rounded-full overflow-hidden">
-                        <div
-                          className="h-full bg-amber-600 rounded-full"
-                          style={{ width: `${Math.max(4, prog.pct)}%` }}
-                        />
-                      </div>
-                      <div className="flex items-center justify-between text-[10px] text-[#6C6054] tabular-nums">
-                        <span className="truncate">{def.levelTitles[prog.level - 1]}</span>
-                        <span className="shrink-0 ml-1">
-                          {prog.nextXp !== null ? `${prog.xp}/${prog.nextXp} XP` : `${prog.xp} XP`} ·{' '}
-                          {st.shiftsCompleted}t
-                        </span>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-
-              <div className="grid grid-cols-3 gap-2">
-                {(['guitar', 'keyboard', 'drums'] as InstrumentFamily[]).map((fam) => {
-                  const prog = getInstrumentMasteryProgress(careerProgress.instrumentMasteryXp[fam] ?? 0);
-                  const famMeta = INSTRUMENT_FAMILY_LABELS[fam];
-                  return (
-                    <div
-                      key={fam}
-                      className="bg-white border border-[#E5DDD0] rounded-xl px-2.5 py-2 text-xs space-y-1"
-                    >
-                      <div className="flex items-center justify-between font-bold text-[#2B2520]">
-                        <span>
-                          {famMeta.emoji} {famMeta.name.split(' ')[0]}
-                        </span>
-                        <span className="tabular-nums text-orange-700">Nv.{prog.level}</span>
-                      </div>
-                      <div className="h-1.5 bg-[#EFE8DC] rounded-full overflow-hidden">
-                        <div
-                          className="h-full bg-orange-500 rounded-full"
-                          style={{ width: `${prog.pct}%` }}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {activeTab === 'all' && (
-            <>
-          {/* Boosts de Felicidade Duradoura */}
-          <div className="pt-3 border-t border-[#E5DDD0] space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span className="inline-flex items-center gap-1.5 font-bold text-[#2B2520]">
-                <Briefcase className="w-3.5 h-3.5 text-amber-700" />
-                Carreira Geral: Nível {career.level} · {career.title}
-              </span>
-              <span className="tabular-nums text-[#6C6054]">
-                {careerXp}
-                {career.nextXp ? `/${career.nextXp} XP` : ' XP (Máx)'} · 📚 {completedBooksCount}/10 livros
-              </span>
-            </div>
-
-            {(() => {
-              const boostTrack = getPetBoostTrack(
-                {
-                  boostProgressionOrder,
-                  initialTemperament,
-                  creatorTraits,
-                  traits,
-                  appearance,
-                },
-                happinessPoints,
-                unlockedHappinessRewards
-              );
-              const activeCount = boostTrack.filter((s) => s.isActive).length;
-              const hourlyDecay = getHappinessHourlyDecay(happinessPoints);
-              const revealedSlots = boostTrack.filter((s) => s.isRevealed);
-              const hiddenRandomCount = Math.max(0, boostTrack.length - revealedSlots.length);
-
-              return (
-                <div className="space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <span className="inline-flex items-center gap-1.5 font-bold text-[#2B2520]">
-                      <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-400 shrink-0" />
-                      <span>
-                        Boosts de Felicidade Duradoura (-{hourlyDecay.toFixed(1).replace('.', ',')} pts/h)
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs font-semibold gap-3">
+                      <span className="inline-flex items-center gap-1.5 text-[#2B2520] min-w-0">
+                        <Palette className="w-4 h-4 text-amber-600 shrink-0" />
+                        <span className="truncate">Inspiração Criativa</span>
                       </span>
-                    </span>
-                    <span className="tabular-nums font-bold text-amber-800 shrink-0">
-                      {activeCount}/{boostTrack.length} ativos · {Math.floor(happinessPoints)} pts
-                    </span>
+                      <span className="tabular-nums font-bold text-[#2B2520] shrink-0">
+                        {inspirationRounded}/100
+                      </span>
+                    </div>
+                    <div className="h-2 w-full bg-[#E5DDD0] rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-amber-500 rounded-full transition-all duration-300"
+                        style={{ width: `${Math.max(4, Math.min(100, inspirationRounded))}%` }}
+                      />
+                    </div>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {revealedSlots.map((slot) => {
-                      const r = slot.reward;
+                  {houseComfort && (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-xs font-semibold gap-3">
+                        <span className="inline-flex items-center gap-1.5 text-[#2B2520] min-w-0">
+                          <Home className="w-4 h-4 text-emerald-700 shrink-0" />
+                          <span className="truncate">
+                            Aconchego da Casa · {houseComfort.label}
+                          </span>
+                        </span>
+                        <span className="tabular-nums font-bold text-[#2B2520] shrink-0">
+                          {houseComfort.score}/100
+                          {houseComfort.drainReductionPct > 0
+                            ? ` (-${houseComfort.drainReductionPct}% queda)`
+                            : ''}
+                        </span>
+                      </div>
+                      <div className="h-2 w-full bg-[#E5DDD0] rounded-full overflow-hidden">
+                        <div
+                          className="h-full bg-emerald-600 rounded-full transition-all duration-300"
+                          style={{ width: `${Math.max(4, Math.min(100, houseComfort.score))}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Accessories Wardrobe */}
+                <div className="rounded-2xl bg-white border border-[#E5DDD0] p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-bold text-[#2B2520]">Guarda-roupa de Acessórios</h3>
+                    <span className="text-[11px] text-[#6C6054] font-semibold">
+                      Em uso:{' '}
+                      <strong className="text-[#2B2520]">
+                        {equippedAccessory === 'none'
+                          ? 'Nenhum'
+                          : ACCESSORY_LABELS[equippedAccessory]}
+                      </strong>
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(
+                      ['none', ...unlockedAccessories.filter((a) => a !== 'none')] as AccessoryStyle[]
+                    ).map((acc) => {
+                      const active = equippedAccessory === acc;
                       return (
                         <button
-                          key={r.id}
+                          key={acc}
                           type="button"
-                          onClick={guard(() => onRedeemHappinessReward(r.id))}
-                          title={r.description}
-                          className={`px-3 py-2.5 rounded-xl text-left border transition-colors cursor-pointer ${
-                            slot.isActive
-                              ? 'bg-emerald-50 text-emerald-950 border-emerald-300 hover:bg-emerald-100/80'
-                              : slot.isNext
-                                ? 'bg-amber-50/75 text-[#2B2520] border-amber-300 hover:bg-amber-50'
-                                : 'bg-white text-[#6C6054] border-[#DFD5C5] opacity-85 hover:opacity-100'
+                          onClick={guard(() => onSelectAccessory(acc))}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer border ${
+                            active
+                              ? 'bg-[#2B2520] text-[#FAF7F2] border-[#2B2520]'
+                              : 'bg-[#FAF7F2] text-[#5C5044] border-[#DFD5C5] hover:bg-[#EFE8DC]'
                           }`}
                         >
-                          <div className="text-xs font-bold flex items-start justify-between gap-2">
-                            <span className="min-w-0 leading-snug">
-                              <span className="text-[#8A7C6E] mr-1 tabular-nums">
-                                #{slot.milestoneIndex}
-                              </span>
-                              {r.emoji} {r.name}
-                            </span>
-                            <span
-                              className={`tabular-nums text-[10.5px] shrink-0 font-bold ${
-                                slot.isActive
-                                  ? 'text-emerald-800'
-                                  : slot.isNext
-                                    ? 'text-amber-800'
-                                    : 'text-[#6C6054]'
-                              }`}
-                            >
-                              {slot.isActive ? 'Ativo ✓' : `≥ ${slot.cost.toLocaleString('pt-BR')} pts`}
-                            </span>
-                          </div>
-                          <div className="flex flex-wrap items-center gap-1.5 mt-1">
-                            {slot.isPetAffinityMatch && (
-                              <span className="px-1.5 py-0.5 rounded-md bg-amber-100 border border-amber-300 text-amber-900 text-[10px] font-bold">
-                                Afinidade do Pet
-                              </span>
-                            )}
-                            {slot.isNext && !slot.isActive && (
-                              <span className="px-1.5 py-0.5 rounded-md bg-white border border-amber-300 text-amber-800 text-[10px] font-bold">
-                                Próximo marco
-                              </span>
-                            )}
-                          </div>
-                          <p className="text-[10.5px] mt-1 leading-snug text-[#5C5044]">
-                            {r.description}
-                          </p>
+                          {acc === 'none' ? 'Nenhum' : ACCESSORY_LABELS[acc]}
                         </button>
                       );
                     })}
                   </div>
-
-                  {hiddenRandomCount > 0 && (
-                    <p className="text-[11px] text-[#6C6054] bg-[#F5EFE6]/80 border border-dashed border-[#DFD5C5] rounded-xl px-3 py-2">
-                      +{hiddenRandomCount} boosts aleatórios com metas crescentes serão revelados conforme você acumula Felicidade Duradoura!
-                    </p>
-                  )}
                 </div>
-              );
-            })()}
-          </div>
 
-          {/* Structured Persistent Memory (petMemory + Style Cache + Categorized Bank) */}
-          {petMemoryEngine && (
-            <div className="pt-3 border-t border-[#E5DDD0] space-y-2">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <h3 className="text-xs font-bold text-[#2B2520]">
-                  Memória Estruturada &amp; Motor Local (petMemory)
-                </h3>
-                <span className="text-[10.5px] text-[#6C6054] tabular-nums">
-                  {petMemoryEngine.facts.length} fatos · {petMemoryEngine.styleCache.length} estilos em cache ·{' '}
-                  {Object.values(petMemoryEngine.speechBank).reduce((sum, list) => sum + list.length, 0)} falas no banco
-                </span>
-              </div>
-              {petMemoryEngine.facts.length === 0 ? (
-                <div className="bg-white border border-dashed border-[#DFD5C5] rounded-xl px-3 py-2 text-[11px] text-[#6C6054]">
-                  Preferências, conquistas, broncas e passeios de {petName} serão memorizados aqui automaticamente.
-                </div>
-              ) : (
-                <div className="space-y-1.5">
-                  {petMemoryEngine.facts.slice(0, 6).map((fact) => {
-                    const meta = MEMORY_FACT_CATEGORY_META[fact.category];
+                {/* Boosts de Felicidade Duradoura */}
+                <div className="pt-2 border-t border-[#E5DDD0] space-y-3">
+                  {(() => {
+                    const boostTrack = getPetBoostTrack(
+                      {
+                        boostProgressionOrder,
+                        initialTemperament,
+                        creatorTraits,
+                        traits,
+                        appearance,
+                      },
+                      happinessPoints,
+                      unlockedHappinessRewards
+                    );
+                    const activeCount = boostTrack.filter((s) => s.isActive).length;
+                    const hourlyDecay = getHappinessHourlyDecay(happinessPoints);
+                    const revealedSlots = boostTrack.filter((s) => s.isRevealed);
+                    const hiddenRandomCount = Math.max(
+                      0,
+                      boostTrack.length - revealedSlots.length
+                    );
+
                     return (
-                      <div
-                        key={fact.id}
-                        className="bg-white border border-[#E5DDD0] rounded-xl px-3 py-2 text-xs flex items-start justify-between gap-2"
-                      >
-                        <div className="min-w-0">
-                          <span className="font-bold text-[#2B2520]">
-                            {meta.emoji} {meta.label}:{' '}
+                      <div className="space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <span className="inline-flex items-center gap-1.5 font-bold text-[#2B2520]">
+                            <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-400 shrink-0" />
+                            <span>
+                              Boosts de Felicidade Duradoura (-
+                              {hourlyDecay.toFixed(1).replace('.', ',')} pts/h)
+                            </span>
                           </span>
-                          <span className="text-[#4A4036]">{fact.text}</span>
+                          <span className="tabular-nums font-bold text-amber-800 shrink-0">
+                            {activeCount}/{boostTrack.length} ativos ·{' '}
+                            {Math.floor(happinessPoints)} pts
+                          </span>
                         </div>
-                        <span className="text-[10px] text-[#7A6E61] tabular-nums shrink-0">
-                          {new Date(fact.createdAt).toLocaleTimeString('pt-BR', {
-                            hour: '2-digit',
-                            minute: '2-digit',
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {revealedSlots.map((slot) => {
+                            const r = slot.reward;
+                            return (
+                              <button
+                                key={r.id}
+                                type="button"
+                                onClick={guard(() => onRedeemHappinessReward(r.id))}
+                                title={r.description}
+                                className={`px-3 py-2.5 rounded-xl text-left border transition-colors cursor-pointer ${
+                                  slot.isActive
+                                    ? 'bg-emerald-50 text-emerald-950 border-emerald-300 hover:bg-emerald-100/80'
+                                    : slot.isNext
+                                      ? 'bg-amber-50/75 text-[#2B2520] border-amber-300 hover:bg-amber-50'
+                                      : 'bg-white text-[#6C6054] border-[#DFD5C5] opacity-85 hover:opacity-100'
+                                }`}
+                              >
+                                <div className="text-xs font-bold flex items-start justify-between gap-2">
+                                  <span className="min-w-0 leading-snug">
+                                    <span className="text-[#8A7C6E] mr-1 tabular-nums">
+                                      #{slot.milestoneIndex}
+                                    </span>
+                                    {r.emoji} {r.name}
+                                  </span>
+                                  <span
+                                    className={`tabular-nums text-[10.5px] shrink-0 font-bold ${
+                                      slot.isActive
+                                        ? 'text-emerald-800'
+                                        : slot.isNext
+                                          ? 'text-amber-800'
+                                          : 'text-[#6C6054]'
+                                    }`}
+                                  >
+                                    {slot.isActive
+                                      ? 'Ativo ✓'
+                                      : `≥ ${slot.cost.toLocaleString('pt-BR')} pts`}
+                                  </span>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                                  {slot.isPetAffinityMatch && (
+                                    <span className="px-1.5 py-0.5 rounded-md bg-amber-100 border border-amber-300 text-amber-900 text-[10px] font-bold">
+                                      Afinidade do Pet
+                                    </span>
+                                  )}
+                                  {slot.isNext && !slot.isActive && (
+                                    <span className="px-1.5 py-0.5 rounded-md bg-white border border-amber-300 text-amber-800 text-[10px] font-bold">
+                                      Próximo marco
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-[10.5px] mt-1 leading-snug text-[#5C5044]">
+                                  {r.description}
+                                </p>
+                              </button>
+                            );
                           })}
-                        </span>
+                        </div>
+
+                        {hiddenRandomCount > 0 && (
+                          <p className="text-[11px] text-[#6C6054] bg-[#F5EFE6]/80 border border-dashed border-[#DFD5C5] rounded-xl px-3 py-2">
+                            +{hiddenRandomCount} boosts aleatórios com metas crescentes serão
+                            revelados conforme você acumula Felicidade Duradoura!
+                          </p>
+                        )}
                       </div>
                     );
-                  })}
+                  })()}
                 </div>
-              )}
-            </div>
-          )}
+              </>
+            )}
 
-          {/* Short-term Chained Memories ("Um Puxa o Outro") */}
-          <div className="pt-3 border-t border-[#E5DDD0] space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-xs font-bold text-[#2B2520]">
-                Memórias Curtas &amp; Curiosidades (Um Puxa o Outro)
-              </h3>
-              <span className="text-[11px] text-[#6C6054] tabular-nums">
-                {shortTermMemories.length} recente(s)
-              </span>
-            </div>
-            {shortTermMemories.length === 0 ? (
-              <div className="bg-white border border-dashed border-[#DFD5C5] rounded-xl px-3 py-2 text-[11px] text-[#6C6054]">
-                Conforme {petName} observa plantas, comida, contas e a rotina da casa, suas lembranças vão se conectando aqui.
-              </div>
-            ) : (
-              <div className="space-y-1.5">
-                {shortTermMemories.slice(0, 4).map((mem) => {
-                  const meta = MEMORY_CATEGORY_META[mem.category];
-                  return (
-                    <div
-                      key={mem.id}
-                      className="bg-white border border-[#E5DDD0] rounded-xl px-3 py-2 text-xs space-y-0.5"
-                    >
-                      <div className="flex items-center justify-between gap-2">
+            {/* TAB 2: TRAÇOS E HABILIDADES */}
+            {activeTab === 'traits' && (
+              <>
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-bold text-[#2B2520]">Personalidade &amp; Traços</h3>
+                    {unlockedAcquiredTraits.length > 0 && (
+                      <span className="text-[11px] font-semibold text-amber-800">
+                        {unlockedAcquiredTraits.length} traço(s) adquirido(s)
+                      </span>
+                    )}
+                  </div>
+
+                  {creatorTraits.length > 0 && (
+                    <div className="rounded-xl bg-[#F5EFE6]/90 border border-[#DFD5C5] px-3 py-2 text-xs text-[#3D352E] space-y-1">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="font-bold text-[#2B2520]">
-                          {meta.emoji} {meta.label}
+                          {petTypeLabel || getTemperamentLabel(initialTemperament)}
                         </span>
-                        <span className="text-[10.5px] text-[#7A6E61] tabular-nums">
-                          {new Intl.DateTimeFormat('pt-BR', {
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          }).format(new Date(mem.createdAt))}
+                        <span className="text-[11px] font-semibold text-amber-800 tabular-nums">
+                          {creatorTraits.length} traços de origem
                         </span>
                       </div>
-                      <p className="text-[11.5px] text-[#4A4036] leading-snug">
-                        {mem.observation}
-                      </p>
-                      <p className="text-[11px] text-amber-800 leading-snug">
-                        ↳ Puxou interesse por: {mem.nextPullTopic}
+                      <p className="text-[11px] text-[#5C5044] leading-relaxed">
+                        {getCreatorTraitLabels(creatorTraits).join(' · ')}
                       </p>
                     </div>
-                  );
-                })}
+                  )}
+
+                  <div className="space-y-2">
+                    <div className="text-[11px] font-semibold text-[#6C6054]">
+                      Traços adquiridos pelas suas ações (influenciam o tom das falas)
+                    </div>
+
+                    {unlockedAcquiredTraits.length > 0 ? (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {unlockedAcquiredTraits.map((trait) => (
+                          <div
+                            key={trait.id}
+                            className={`rounded-xl px-3 py-2 border text-xs ${
+                              trait.dominant
+                                ? 'bg-amber-50 border-amber-300 text-[#2B2520]'
+                                : 'bg-white border-[#E5DDD0] text-[#2B2520]'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1.5">
+                              <span className="font-bold">
+                                {trait.emoji} {trait.label}
+                              </span>
+                              {trait.dominant && (
+                                <span className="px-1.5 py-0.5 rounded-md bg-amber-600 text-white text-[10px] font-bold">
+                                  Dominante
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[11px] text-[#5C5044] mt-0.5 leading-snug">
+                              {trait.description}
+                            </p>
+                            <p className="text-[10px] text-[#7A6E61] mt-1">
+                              Como desenvolver: {trait.hint}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="bg-white border border-dashed border-[#DFD5C5] rounded-xl px-3 py-2 text-[11px] text-[#6C6054]">
+                        Nenhum traço marcante consolidado ainda. Jogue minigames, veja TV, arrume a
+                        casa ou contemple o jardim para moldar a personalidade de {petName}.
+                      </div>
+                    )}
+
+                    {developingTraits.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pt-0.5">
+                        {developingTraits.slice(0, 4).map((trait) => (
+                          <span
+                            key={trait.id}
+                            title={trait.description}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#F5EFE6] border border-[#E5DDD0] text-[10.5px] text-[#6C6054]"
+                          >
+                            <span>{trait.emoji}</span>
+                            <span>{trait.label}</span>
+                            <span className="text-[#9A8E80]">(em formação)</span>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <h4 className="text-[11px] font-bold text-[#5C5044]">
+                      Atributos Numéricos de Personalidade
+                    </h4>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                      {TRAIT_META.map((t) => (
+                        <div
+                          key={t.key}
+                          className="bg-white border border-[#E5DDD0] rounded-xl px-2.5 py-1.5 flex items-center justify-between"
+                        >
+                          <span className="text-[#5C5044]">{t.label}</span>
+                          <strong className="tabular-nums text-[#2B2520]">
+                            {Math.round(traits[t.key])}
+                          </strong>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Pet Skills Lv 1..10 */}
+                <div className="pt-3 border-t border-[#E5DDD0] space-y-2.5">
+                  <h3 className="text-xs font-bold text-[#2B2520]">
+                    Habilidades do Pet (Nível 1–10)
+                  </h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {SKILL_META.map((meta) => {
+                      const info = getSkillProgress(skills[meta.key]);
+                      return (
+                        <div
+                          key={meta.key}
+                          className="bg-white border border-[#E5DDD0] rounded-xl px-3 py-2 space-y-1"
+                          title={meta.description}
+                        >
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="font-semibold text-[#2B2520] truncate">
+                              {meta.emoji} {meta.label} ·{' '}
+                              <span className="text-[#6C6054] font-normal">
+                                Nv.{info.level} ({info.title})
+                              </span>
+                            </span>
+                            <span className="tabular-nums text-[#5C5044] font-semibold shrink-0 ml-1">
+                              {info.isMax
+                                ? 'Mestre'
+                                : `${info.currentLevelXp}/${info.requiredForNext}`}
+                            </span>
+                          </div>
+                          <div className="h-1.5 w-full bg-[#E5DDD0] rounded-full overflow-hidden">
+                            <div
+                              className={`h-full rounded-full transition-all duration-300 ${meta.barColor}`}
+                              style={{ width: `${info.progressPct}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </>
+            )}
+
+            {/* TAB 3: CARREIRA */}
+            {activeTab === 'career' && (
+              <div className="space-y-3.5">
+                <div className="rounded-2xl bg-white border border-[#E5DDD0] p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="inline-flex items-center gap-1.5 font-bold text-[#2B2520]">
+                    <Briefcase className="w-4 h-4 text-amber-700 shrink-0" />
+                    <span>
+                      Carreira Geral: Nível {career.level} · {career.title}
+                    </span>
+                  </span>
+                  <span className="tabular-nums text-[#6C6054]">
+                    {careerXp}
+                    {career.nextXp ? `/${career.nextXp} XP` : ' XP (Máx)'} · 📚{' '}
+                    {completedBooksCount}/10 livros
+                  </span>
+                </div>
+
+                {careerProgress ? (
+                  <>
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <h3 className="text-xs font-bold text-[#2B2520]">
+                        Emprego Atual &amp; Calendário (7 Dias / Ofensiva)
+                      </h3>
+                      <span className="text-[11px] text-[#6C6054] tabular-nums">
+                        {workCount} turno(s) · 🔬 {careerProgress.scienceResearchCount} pesq. · 💻{' '}
+                        {careerProgress.techProjectCount} tech
+                      </span>
+                    </div>
+
+                    {careerProgress.activeEmployment ? (
+                      <CareerAttendanceMiniCalendar
+                        contract={careerProgress.activeEmployment}
+                        trackState={careerProgress.tracks[careerProgress.activeEmployment.trackId]}
+                        isCurrentlyWorkingOnTrack={isWorking}
+                        nowMs={nowMs}
+                        showCareerHeader
+                      />
+                    ) : (
+                      <div className="rounded-xl bg-white border border-[#E5DDD0] px-3 py-2.5 text-[11px] text-[#6C6054]">
+                        📋 Sem emprego fixo ativo no momento. Visite um estabelecimento com vaga
+                        aberta na cidade para assinar contrato e acompanhar o calendário de 7 dias e
+                        a ofensiva!
+                      </div>
+                    )}
+
+                    <div className="space-y-2">
+                      <h4 className="text-xs font-bold text-[#2B2520]">
+                        Progresso das Carreiras
+                      </h4>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {Object.values(CAREER_TRACK_DEFINITIONS).map((def) => {
+                          const st = careerProgress.tracks[def.id];
+                          const prog = getTrackXpProgressSummary(def.id, st);
+                          const isActive = careerProgress.activeEmployment?.trackId === def.id;
+                          return (
+                            <div
+                              key={def.id}
+                              className={`rounded-xl px-3 py-2 space-y-1 text-[11px] border ${
+                                isActive
+                                  ? 'bg-sky-50/75 border-sky-300'
+                                  : 'bg-white border-[#E5DDD0]'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-bold text-[#2B2520] truncate">
+                                  {def.emoji} {def.trackLabel}
+                                </span>
+                                <span className="font-bold text-amber-800 tabular-nums shrink-0">
+                                  Nv.{prog.level} · {Math.round(prog.payMultiplier * 100)}%
+                                </span>
+                              </div>
+                              <div className="h-1.5 w-full bg-[#EFE8DC] rounded-full overflow-hidden">
+                                <div
+                                  className="h-full bg-amber-600 rounded-full"
+                                  style={{ width: `${Math.max(4, prog.pct)}%` }}
+                                />
+                              </div>
+                              <div className="flex items-center justify-between text-[10px] text-[#6C6054] tabular-nums">
+                                <span className="truncate">
+                                  {def.levelTitles[prog.level - 1]}
+                                </span>
+                                <span className="shrink-0 ml-1">
+                                  {prog.nextXp !== null
+                                    ? `${prog.xp}/${prog.nextXp} XP`
+                                    : `${prog.xp} XP`}{' '}
+                                  · {st.shiftsCompleted}t
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      <h4 className="text-xs font-bold text-[#2B2520]">Domínio Musical</h4>
+                      <div className="grid grid-cols-3 gap-2">
+                        {(['guitar', 'keyboard', 'drums'] as InstrumentFamily[]).map((fam) => {
+                          const prog = getInstrumentMasteryProgress(
+                            careerProgress.instrumentMasteryXp[fam] ?? 0
+                          );
+                          const famMeta = INSTRUMENT_FAMILY_LABELS[fam];
+                          return (
+                            <div
+                              key={fam}
+                              className="bg-white border border-[#E5DDD0] rounded-xl px-2.5 py-2 text-xs space-y-1"
+                            >
+                              <div className="flex items-center justify-between font-bold text-[#2B2520]">
+                                <span>
+                                  {famMeta.emoji} {famMeta.name.split(' ')[0]}
+                                </span>
+                                <span className="tabular-nums text-orange-700">Nv.{prog.level}</span>
+                              </div>
+                              <div className="h-1.5 bg-[#EFE8DC] rounded-full overflow-hidden">
+                                <div
+                                  className="h-full bg-orange-500 rounded-full"
+                                  style={{ width: `${prog.pct}%` }}
+                                />
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <div className="rounded-xl bg-white border border-dashed border-[#DFD5C5] px-3 py-3 text-xs text-[#6C6054]">
+                    {workCount} turno(s) concluído(s) até agora. Visite a cidade para acompanhar
+                    contratos, calendário de presença e trilhas de carreira.
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* TAB 4: ATIVIDADE */}
+            {activeTab === 'activity' && (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <h3 className="text-xs font-bold text-[#2B2520] flex items-center gap-1.5">
+                    <Activity className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                    <span>Histórico de Eventos &amp; Pensamentos Recentes</span>
+                  </h3>
+                  <span className="text-[11px] text-[#6C6054] tabular-nums">
+                    {totalActivityCount} registro(s)
+                  </span>
+                </div>
+
+                {/* Own scrollable container for activity history & thoughts */}
+                <div
+                  ref={activityFeedRef}
+                  className="max-h-[48dvh] overflow-y-auto [overflow-anchor:none] pr-1 space-y-4"
+                >
+                  {/* Recent Events */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <h4 className="text-[11px] font-bold uppercase tracking-wider text-[#6C6054]">
+                        Eventos Recentes
+                      </h4>
+                      <span className="text-[10.5px] text-[#7A6E61] tabular-nums">
+                        {recentEvents.length} evento(s)
+                      </span>
+                    </div>
+                    {recentEvents.length === 0 ? (
+                      <div className="bg-white border border-dashed border-[#DFD5C5] rounded-xl px-3 py-2.5 text-[11px] text-[#6C6054]">
+                        Os eventos recentes de {petName} (conversas, passeios, trabalhos e rotina)
+                        aparecerão aqui.
+                      </div>
+                    ) : (
+                      <div className="space-y-1.5">
+                        {recentEvents.map((ev, idx) => (
+                          <div
+                            key={`${idx}-${ev.slice(0, 20)}`}
+                            className="bg-white border border-[#E5DDD0] rounded-xl px-3 py-2 text-xs text-[#3D352E] flex items-start gap-2"
+                          >
+                            <span className="text-amber-700 font-bold tabular-nums shrink-0">
+                              #{idx + 1}
+                            </span>
+                            <span className="leading-snug">{ev}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Short-term Chained Thoughts & Memories */}
+                  <div className="pt-3 border-t border-[#E5DDD0] space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <h4 className="text-[11px] font-bold uppercase tracking-wider text-[#6C6054]">
+                        Pensamentos &amp; Curiosidades (Um Puxa o Outro)
+                      </h4>
+                      <span className="text-[10.5px] text-[#7A6E61] tabular-nums">
+                        {shortTermMemories.length} recente(s)
+                      </span>
+                    </div>
+                    {shortTermMemories.length === 0 ? (
+                      <div className="bg-white border border-dashed border-[#DFD5C5] rounded-xl px-3 py-2.5 text-[11px] text-[#6C6054]">
+                        Conforme {petName} observa plantas, comida, contas e a rotina da casa, seus
+                        pensamentos vão se conectando aqui.
+                      </div>
+                    ) : (
+                      <div className="space-y-1.5">
+                        {shortTermMemories.map((mem) => {
+                          const meta = MEMORY_CATEGORY_META[mem.category];
+                          return (
+                            <div
+                              key={mem.id}
+                              className="bg-white border border-[#E5DDD0] rounded-xl px-3 py-2 text-xs space-y-0.5"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-bold text-[#2B2520]">
+                                  {meta.emoji} {meta.label}
+                                </span>
+                                <span className="text-[10.5px] text-[#7A6E61] tabular-nums">
+                                  {new Intl.DateTimeFormat('pt-BR', {
+                                    hour: '2-digit',
+                                    minute: '2-digit',
+                                  }).format(new Date(mem.createdAt))}
+                                </span>
+                              </div>
+                              <p className="text-[11.5px] text-[#4A4036] leading-snug">
+                                {mem.observation}
+                              </p>
+                              <p className="text-[11px] text-amber-800 leading-snug">
+                                ↳ Puxou interesse por: {mem.nextPullTopic}
+                              </p>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Structured Persistent Memory */}
+                  {petMemoryEngine && (
+                    <div className="pt-3 border-t border-[#E5DDD0] space-y-2">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <h4 className="text-[11px] font-bold uppercase tracking-wider text-[#6C6054]">
+                          Memória Estruturada (petMemory)
+                        </h4>
+                        <span className="text-[10.5px] text-[#6C6054] tabular-nums">
+                          {petMemoryEngine.facts.length} fatos ·{' '}
+                          {petMemoryEngine.styleCache.length} estilos ·{' '}
+                          {Object.values(petMemoryEngine.speechBank).reduce(
+                            (sum, list) => sum + list.length,
+                            0
+                          )}{' '}
+                          falas
+                        </span>
+                      </div>
+                      {petMemoryEngine.facts.length === 0 ? (
+                        <div className="bg-white border border-dashed border-[#DFD5C5] rounded-xl px-3 py-2.5 text-[11px] text-[#6C6054]">
+                          Preferências, conquistas, broncas e passeios de {petName} serão
+                          memorizados aqui automaticamente.
+                        </div>
+                      ) : (
+                        <div className="space-y-1.5">
+                          {petMemoryEngine.facts.slice(0, 12).map((fact) => {
+                            const meta = MEMORY_FACT_CATEGORY_META[fact.category];
+                            return (
+                              <div
+                                key={fact.id}
+                                className="bg-white border border-[#E5DDD0] rounded-xl px-3 py-2 text-xs flex items-start justify-between gap-2"
+                              >
+                                <div className="min-w-0">
+                                  <span className="font-bold text-[#2B2520]">
+                                    {meta.emoji} {meta.label}:{' '}
+                                  </span>
+                                  <span className="text-[#4A4036]">{fact.text}</span>
+                                </div>
+                                <span className="text-[10px] text-[#7A6E61] tabular-nums shrink-0">
+                                  {new Date(fact.createdAt).toLocaleTimeString('pt-BR', {
+                                    hour: '2-digit',
+                                    minute: '2-digit',
+                                  })}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
           </div>
-
-          {/* Accessories Wardrobe */}
-          <div className="pt-3 border-t border-[#E5DDD0] space-y-2">
-            <h3 className="text-xs font-bold text-[#2B2520]">Guarda-roupa de Acessórios</h3>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {(['none', ...unlockedAccessories.filter((a) => a !== 'none')] as AccessoryStyle[]).map(
-                (acc) => {
-                  const active = equippedAccessory === acc;
-                  return (
-                    <button
-                      key={acc}
-                      type="button"
-                      onClick={guard(() => onSelectAccessory(acc))}
-                      className={`px-2.5 py-1 rounded-xl text-xs font-semibold transition-colors cursor-pointer border ${
-                        active
-                          ? 'bg-[#2B2520] text-[#FAF7F2] border-[#2B2520]'
-                          : 'bg-white text-[#5C5044] border-[#DFD5C5] hover:bg-[#EFE8DC]'
-                      }`}
-                    >
-                      {acc === 'none' ? 'Nenhum' : ACCESSORY_LABELS[acc]}
-                    </button>
-                  );
-                }
-              )}
-            </div>
-          </div>
-            </>
-          )}
         </div>
       </div>
     </div>
